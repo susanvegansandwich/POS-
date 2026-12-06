@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>叫號進度</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=DM+Mono:wght@500&display=swap">
+<style>
+:root {
+  --bg: #f1f3ef; --surface: #ffffff; --ink: #1b221e; --ink-soft: #5d6a63; --line: #d9ded8;
+  --accent: #2c6b4d; --accent-ink: #ffffff; --warn: #b4472b; --wait: #8a6a1f;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-num: "DM Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121714; --surface: #1b231e; --ink: #e9efea; --ink-soft: #9aa8a0; --line: #2d3832;
+    --accent: #5fb88c; --accent-ink: #0c1510; --warn: #e48a6e; --wait: #d9b45a; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.5;
+  padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  transition: background .3s;
+}
+body.ready { background: var(--accent); color: var(--accent-ink); }
+main { max-width: 480px; margin: 0 auto; display: grid; gap: 14px; text-align: center; }
+.shop { margin: 0; font-weight: 700; color: var(--ink-soft); letter-spacing: .06em; }
+body.ready .shop, body.ready .label, body.ready .detail, body.ready .foot, body.ready .tip { color: var(--accent-ink); }
+.label { color: var(--ink-soft); font-size: 14px; letter-spacing: .12em; }
+.no { font-family: var(--font-num); font-size: 96px; line-height: 1; font-weight: 500; }
+.state { font-size: 28px; font-weight: 900; text-wrap: balance; }
+body.cooking .state { color: var(--wait); }
+body.err .state, body.old .state { color: var(--warn); }
+.detail { color: var(--ink-soft); min-height: 1.5em; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 16px; display: grid; gap: 8px; }
+body.ready .card { background: transparent; border-color: color-mix(in srgb, var(--accent-ink) 40%, transparent); }
+.ahead { font-family: var(--font-num); font-size: 44px; font-weight: 500; line-height: 1.1; }
+button, input { font: inherit; color: inherit; }
+.btn { min-height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; cursor: pointer; }
+body.ready .btn { background: var(--accent-ink); color: var(--accent); border-color: transparent; }
+.field { min-height: 48px; width: 100%; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); text-align: center; font-size: 20px; }
+.foot { color: var(--ink-soft); font-size: 14px; }
+.tip { color: var(--ink-soft); font-size: 13px; margin: 0; }
+.warnline { color: var(--warn); font-size: 14px; font-weight: 700; min-height: 1.4em; }
+body.ready .warnline { color: var(--accent-ink); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+body.ready .state { animation: pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { body.ready .state { animation: none; } }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body class="wait">
+<main>
+  <p class="shop" id="shop"></p>
+  <div id="pick" hidden class="card">
+    <div class="label">請輸入單據上的取餐單號</div>
+    <input class="field" id="numInp" inputmode="numeric" placeholder="例如 35" autocomplete="off">
+    <button class="btn" id="goBtn">查詢</button>
+  </div>
+  <div id="board">
+    <div class="label">您的取餐單號</div>
+    <div class="no" id="no">#--</div>
+  </div>
+  <div class="state" id="state">讀取中…</div>
+  <div class="card" id="aheadCard" hidden>
+    <div class="label">前面還有</div>
+    <div class="ahead"><span id="ahead">0</span> 單</div>
+  </div>
+  <div class="detail" id="detail"></div>
+  <div class="warnline" id="warn"></div>
+  <button class="btn" id="soundBtn">開啟提示音並保持螢幕亮起</button>
+  <div class="foot">目前製作中 <b id="cnt">-</b> 單　更新於 <span id="upd">--:--</span></div>
+  <p class="tip">請保持此頁面開啟。手機鎖屏或切換到其他程式時，可能不會更新。</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var DB = 'https://pos-market-3de6e-default-rtdb.asia-southeast1.firebasedatabase.app';
+  var q = new URLSearchParams(location.search);
+  var board = q.get('b') || '', no = parseInt(q.get('n'), 10), day = q.get('d') || '';
+  var $ = function (id) { return document.getElementById(id); };
+  var audioCtx = null, wake = null, lastState = '', timer = null;
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function hm(t) { var d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function list(v) { return Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.keys(v).map(function (k) { return v[k]; }) : []); }
+  function set(cls, state, detail) {
+    document.body.className = cls;
+    $('state').textContent = state; $('detail').textContent = detail || '';
+    var t = cls === 'ready' ? '已做好，請取餐' : '叫號進度';
+    document.title = t;
+  }
+  function beep(times) {
+    if (!audioCtx) return;
+    var t0 = audioCtx.currentTime;
+    for (var i = 0; i < times; i++) {
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+      var s = t0 + i * 0.4;
+      g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.6, s + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.3);
+      o.start(s); o.stop(s + 0.32);
+    }
+  }
+  function notify() {
+    try { if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]); } catch (e) {}
+    beep(3);
+  }
+  function render(data) {
+    $('shop').textContent = (data && data.shop) || '';
+    if (!data) { set('wait', '攤位尚未開始叫號', '請稍候，頁面會自動更新。'); return; }
+    var dd = String(data.d || '').slice(5).replace('-', '');
+    var cooking = list(data.cooking), ready = list(data.ready);
+    $('cnt').textContent = cooking.length;
+    $('upd').textContent = data.t ? hm(data.t) : '--:--';
+    $('warn').textContent = data.t && Date.now() - data.t > 180000 ? '攤位網路可能不穩，進度可能有延遲。' : '';
+    $('aheadCard').hidden = true;
+    var st;
+    if (day && dd && dd !== day) { st = 'old'; set('old', '這張單不是今天的', '請確認單據上的日期。'); }
+    else if (ready.indexOf(no) >= 0) { st = 'ready'; set('ready', '餐點已做好！', '請到攤位出示單據領取。'); }
+    else if (cooking.indexOf(no) >= 0) {
+      st = 'cooking';
+      var ahead = cooking.filter(function (x) { return x < no; }).length;
+      set('cooking', ahead === 0 ? '輪到您了，正在製作' : '製作中', ahead === 0 ? '很快就好，請留意此頁面。' : '');
+      $('ahead').textContent = ahead; $('aheadCard').hidden = ahead === 0;
+    }
+    else if (no > (data.max || 0)) { st = 'wait'; set('wait', '等待攤位同步中…', '單據剛開出，請稍候幾秒。'); }
+    else { st = 'done'; set('done', '這張單已領取或已取消', ''); }
+    if (st === 'ready' && lastState !== 'ready') notify();
+    lastState = st;
+  }
+  function poll() {
+    if (!board || !(no > 0)) return;
+    fetch(DB + '/boards/' + encodeURIComponent(board) + '.json', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(render)
+      .catch(function () { $('warn').textContent = '目前連不上網路，請確認手機有訊號。'; });
+  }
+  function start() {
+    $('no').textContent = '#' + pad(no);
+    poll(); timer = setInterval(poll, 4000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+  }
+  $('soundBtn').addEventListener('click', function () {
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); beep(1); } catch (e) {}
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () {}); } catch (e) {}
+    $('soundBtn').textContent = '提示音已開啟';
+    $('soundBtn').disabled = true;
+  });
+  $('goBtn').addEventListener('click', function () {
+    var n = parseInt($('numInp').value, 10); if (!(n > 0)) return;
+    var u = new URL(location.href); u.searchParams.set('n', n); location.href = u.toString();
+  });
+  if (!board) { set('err', '連結不完整', '請重新掃描單據上的 QR code。'); $('board').hidden = true; $('soundBtn').hidden = true; }
+  else if (!(no > 0)) { $('pick').hidden = false; $('board').hidden = true; set('wait', '查詢叫號進度', ''); $('soundBtn').hidden = true; }
+  else start();
+})();
+</script>
+</body>
+</html>
