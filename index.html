@@ -81,6 +81,8 @@ h2 { font-size: 13px; letter-spacing: .12em; color: var(--ink-soft); font-weight
 
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .seg.three { grid-template-columns: repeat(3, 1fr); }
+.seg.four { grid-template-columns: repeat(4, 1fr); }
+.seg.four button { font-size: 14px; padding: 0 2px; }
 .seg button { min-height: 48px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .field { width: 100%; min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
@@ -201,8 +203,9 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
   <!-- 訂單 -->
   <section class="page" id="p-orders">
     <h2>今日訂單</h2>
-    <div class="seg three" id="orderSeg" style="margin-bottom:10px">
-      <button data-act="ofilter" data-v="pending" aria-pressed="true">未領取</button>
+    <div class="seg four" id="orderSeg" style="margin-bottom:10px">
+      <button data-act="ofilter" data-v="cooking" aria-pressed="true">製作中</button>
+      <button data-act="ofilter" data-v="ready" aria-pressed="false">已做好</button>
       <button data-act="ofilter" data-v="done" aria-pressed="false">已領取</button>
       <button data-act="ofilter" data-v="all" aria-pressed="false">全部</button>
     </div>
@@ -471,9 +474,9 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
   function customerTicket(o) {
     var L = [
       { t: 'text', s: 30, b: true, a: 'center', text: state.shop },
-      { t: 'gap', h: 4 },
-      { t: 'text', s: 20, a: 'center', text: '單號 ' + pad(o.no) + '　' + o.date + ' ' + o.time },
-      { t: 'text', s: 20, a: 'center', text: typeLine(o) },
+      { t: 'text', s: 18, a: 'center', text: '取餐單號' },
+      { t: 'text', s: 72, b: true, a: 'center', text: '#' + pad(o.no) },
+      { t: 'text', s: 20, a: 'center', text: typeLine(o) + '　' + o.date.slice(5) + ' ' + o.time },
       { t: 'rule' }
     ];
     o.items.forEach(function (i) {
@@ -757,7 +760,7 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
   }
 
   /* ---------- 訂單 ---------- */
-  var orderFilter = 'pending';
+  var orderFilter = 'cooking';
   function pendingCount() { var t = dateKey(new Date()); return state.orders.filter(function (o) { return o.date === t && !o.void && !o.picked; }).length; }
   function updateBadge() {
     var n = pendingCount(), el = document.querySelector('nav.tabs button[data-v="orders"]');
@@ -766,21 +769,25 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
   function renderOrders() {
     var today = dateKey(new Date());
     var all = state.orders.filter(function (o) { return o.date === today; });
-    var P = all.filter(function (o) { return !o.void && !o.picked; }), D = all.filter(function (o) { return !o.void && o.picked; });
-    var labels = { pending: '未領取 ' + P.length, done: '已領取 ' + D.length, all: '全部 ' + all.length };
+    var live = all.filter(function (o) { return !o.void; });
+    var C = live.filter(function (o) { return !o.picked && !o.ready; }), R = live.filter(function (o) { return !o.picked && o.ready; }), D = live.filter(function (o) { return o.picked; });
+    var labels = { cooking: '製作中 ' + C.length, ready: '已做好 ' + R.length, done: '已領取 ' + D.length, all: '全部 ' + all.length };
     document.querySelectorAll('#orderSeg button').forEach(function (x) { x.textContent = labels[x.dataset.v]; x.setAttribute('aria-pressed', String(x.dataset.v === orderFilter)); });
     if (document.activeElement !== $('nextNo')) $('nextNo').value = (state.counter[today] || 0) + 1;
-    var list = orderFilter === 'pending' ? P : orderFilter === 'done' ? D.slice().reverse() : all.slice().reverse();
-    if (!list.length) { $('orderList').innerHTML = '<div class="empty">' + (orderFilter === 'pending' ? '沒有未領取的訂單。' : orderFilter === 'done' ? '還沒有已領取的訂單。' : '今天還沒有訂單。') + '</div>'; return; }
+    var list = orderFilter === 'cooking' ? C : orderFilter === 'ready' ? R : orderFilter === 'done' ? D.slice().reverse() : all.slice().reverse();
+    var emptyMsg = { cooking: '沒有製作中的訂單。', ready: '沒有等待領取的訂單。', done: '還沒有已領取的訂單。', all: '今天還沒有訂單。' };
+    if (!list.length) { $('orderList').innerHTML = '<div class="empty">' + emptyMsg[orderFilter] + '</div>'; return; }
     $('orderList').innerHTML = list.map(function (o) {
+      var acts = '';
+      if (!o.void && !o.picked && !o.ready) acts = '<button class="btn small" data-act="ready" data-id="' + o.id + '">已做好</button><button class="btn ghost small" data-act="pick" data-id="' + o.id + '">已領取</button>';
+      else if (!o.void && !o.picked) acts = '<button class="btn small" data-act="pick" data-id="' + o.id + '">已領取</button><button class="btn ghost small" data-act="unready" data-id="' + o.id + '">退回製作中</button>';
+      else if (!o.void) acts = '<button class="btn ghost small" data-act="unpick" data-id="' + o.id + '">取消領取</button>';
       return '<div class="order' + (o.void ? ' void' : (o.picked ? ' done' : '')) + '"><div class="hd"><span class="no">#' + pad(o.no) + '<span class="tag">' + esc(typeLine(o)) + '</span>' +
-        (o.void ? '<span class="tag">已作廢</span>' : '') + (o.picked && !o.void ? '<span class="tag">已領取 ' + esc(o.pickedAt || '') + '</span>' : '') + '</span>' +
+        (o.void ? '<span class="tag">已作廢</span>' : o.picked ? '<span class="tag">已領取 ' + esc(o.pickedAt || '') + '</span>' : o.ready ? '<span class="tag">已做好 ' + esc(o.readyAt || '') + '</span>' : '') + '</span>' +
         '<span class="num">' + money(o.total) + '</span></div><div class="meta num">' + o.time + '</div>' +
         '<ul>' + o.items.map(function (i) { return '<li>' + esc(i.name) + ' × ' + i.qty + '</li>'; }).join('') + '</ul>' +
         (o.note ? '<div class="meta">備註：' + esc(o.note) + '</div>' : '') +
-        '<div class="acts">' +
-        (!o.void && !o.picked ? '<button class="btn small" data-act="pick" data-id="' + o.id + '">已領取</button>' : '') +
-        (!o.void && o.picked ? '<button class="btn ghost small" data-act="unpick" data-id="' + o.id + '">取消領取</button>' : '') +
+        '<div class="acts">' + acts +
         '<button class="btn ghost small" data-act="view" data-id="' + o.id + '">看單據 / 重印</button>' +
         (o.void ? '' : '<button class="btn ghost small' + (armed === 'v' + o.id ? ' warn' : '') + '" data-act="void" data-id="' + o.id + '">' + (armed === 'v' + o.id ? '確定作廢' : '作廢') + '</button>') + '</div></div>';
     }).join('');
@@ -859,7 +866,7 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
     p.orders.forEach(function (o) {
       var m = have[o.id];
       if (!m) { state.orders.push(o); added++; }
-      else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.void && !m.void) m.void = true; }
+      else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.ready && !m.ready) { m.ready = true; m.readyAt = o.readyAt; } if (o.void && !m.void) m.void = true; }
     });
     state.counter[dk] = Math.max(state.counter[dk] || 0, p.counter || 0, maxNo(dk));
     state.menu = p.menu; state.shop = p.shop || state.shop; cart = {};
@@ -943,9 +950,16 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
     else if (a === 'diagEsc' || a === 'diagTspl' || a === 'diagCpcl') { var k = a.slice(4).toLowerCase(); $('diagMsg').textContent = '送出中…'; diagSend(k).then(function () { $('diagMsg').textContent = '已送出 ' + k.toUpperCase() + ' 測試。出單機有沒有動、有沒有印出 HELLO？'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
     else if (a === 'testPrint') { toast('列印中…'); printCanvas(testTicket()).then(function () { toast('已送出測試單'); }).catch(function (er) { toast(btMessage(er)); }); }
     else if (a === 'ofilter') { orderFilter = v; renderOrders(); }
-    else if (a === 'pick' || a === 'unpick') {
+    else if (a === 'pick' || a === 'unpick' || a === 'ready' || a === 'unready') {
       var po = state.orders.find(function (x) { return x.id === id; });
-      if (po) { if (a === 'pick') { po.picked = true; po.pickedAt = timeStr(new Date()); } else { delete po.picked; delete po.pickedAt; } save(); renderOrders(); updateBadge(); }
+      if (po) {
+        var tm = timeStr(new Date());
+        if (a === 'pick') { po.picked = true; po.pickedAt = tm; }
+        else if (a === 'unpick') { delete po.picked; delete po.pickedAt; }
+        else if (a === 'ready') { po.ready = true; po.readyAt = tm; }
+        else { delete po.ready; delete po.readyAt; }
+        save(); renderOrders(); updateBadge();
+      }
     }
     else if (a === 'copyCsv') copyCsv();
     else if (a === 'setNext') setNext();
