@@ -1,0 +1,993 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>市集點餐機</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=DM+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one-handed phone register. Fixed bottom nav, sticky total bar above it, list rows with big steppers. */
+:root {
+  --bg: #f1f3ef;
+  --surface: #ffffff;
+  --ink: #1b221e;
+  --ink-soft: #5d6a63;
+  --line: #d9ded8;
+  --accent: #2c6b4d;
+  --accent-ink: #ffffff;
+  --warn: #b4472b;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-num: "DM Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121714; --surface: #1b231e; --ink: #e9efea; --ink-soft: #9aa8a0;
+    --line: #2d3832; --accent: #5fb88c; --accent-ink: #0c1510; --warn: #e48a6e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121714; --surface: #1b231e; --ink: #e9efea; --ink-soft: #9aa8a0;
+  --line: #2d3832; --accent: #5fb88c; --accent-ink: #0c1510; --warn: #e48a6e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.5;
+  padding-block: 0 200px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.wrap { max-width: 560px; margin: 0 auto; }
+
+header.top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: 14px 10px;
+}
+header.top h1 { font-size: 20px; font-weight: 900; margin: 0; letter-spacing: .02em; }
+header.top .sub { font-size: 12px; color: var(--ink-soft); }
+.printer {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px;
+  padding: 0 14px; border-radius: 20px; border: 1px solid var(--line);
+  background: var(--surface); font-size: 13px; font-weight: 500;
+}
+.printer .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+.printer.on .dot { background: var(--accent); }
+
+section.page { display: none; }
+section.page.active { display: block; }
+h2 { font-size: 13px; letter-spacing: .12em; color: var(--ink-soft); font-weight: 700; margin: 22px 0 8px; text-transform: uppercase; }
+
+/* menu rows */
+.rows { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.row .name { flex: 1; min-width: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.row .price { font-family: var(--font-num); color: var(--ink-soft); font-size: 14px; }
+.stepper { display: flex; align-items: center; gap: 4px; }
+.stepper button {
+  width: 48px; height: 48px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); font-size: 24px; font-weight: 500; line-height: 1;
+}
+.stepper button.plus { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.stepper .qty { width: 34px; text-align: center; font-family: var(--font-num); font-size: 20px; font-weight: 500; }
+.row.has { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.seg.three { grid-template-columns: repeat(3, 1fr); }
+.seg button { min-height: 48px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.field { width: 100%; min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip { min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.stack { display: grid; gap: 8px; }
+
+/* sticky total bar */
+.bar {
+  position: fixed; left: 0; right: 0; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  background: var(--surface); border-top: 1px solid var(--line);
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
+}
+.bar .in { max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
+.bar .sum { flex: 1; min-width: 0; }
+.bar .sum small { display: block; color: var(--ink-soft); font-size: 12px; }
+.bar .sum b { font-family: var(--font-num); font-size: 26px; font-weight: 500; }
+.pstat { display: block; width: 100%; max-width: 560px; margin: 0 auto 8px; text-align: left; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font-size: 14px; line-height: 1.4; }
+.pstat.busy { color: var(--ink-soft); }
+.pstat.ok { border-color: var(--accent); color: var(--accent); }
+.pstat.err { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+.btn { min-height: 52px; padding: 0 22px; border-radius: 12px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 900; font-size: 17px; }
+.btn:disabled { opacity: .4; }
+.btn.ghost { background: var(--surface); color: var(--ink); border: 1px solid var(--line); font-weight: 700; }
+.btn.small { min-height: 42px; font-size: 14px; padding: 0 14px; }
+.btn.warn { background: var(--warn); color: #fff; }
+
+nav.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--bg); border-top: 1px solid var(--line);
+  padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px));
+}
+nav.tabs .in { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); }
+nav.tabs button { height: 64px; border: 0; background: none; font-weight: 700; font-size: 14px; color: var(--ink-soft); border-top: 3px solid transparent; }
+nav.tabs button[aria-selected="true"] { color: var(--accent); border-top-color: var(--accent); }
+
+/* orders */
+.order { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; margin-bottom: 8px; }
+.order.void { opacity: .5; }
+.order.done { opacity: .6; }
+.order .hd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.order .no { font-family: var(--font-num); font-size: 22px; font-weight: 500; }
+.order .meta { font-size: 13px; color: var(--ink-soft); }
+.order ul { margin: 0; padding: 0; list-style: none; font-size: 15px; }
+.order .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); margin-left: 6px; }
+
+/* settlement */
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.kpi small { color: var(--ink-soft); font-size: 12px; }
+.kpi b { display: block; font-family: var(--font-num); font-size: 28px; font-weight: 500; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+th, td { padding: 10px 12px; text-align: right; border-top: 1px solid var(--line); font-size: 15px; }
+th:first-child, td:first-child { text-align: left; }
+thead th { border-top: 0; font-size: 12px; color: var(--ink-soft); letter-spacing: .08em; }
+tfoot td { font-weight: 700; background: var(--bg); }
+.scroll-x { overflow-x: auto; }
+
+/* menu editor */
+.edit { display: grid; grid-template-columns: 1fr 88px 44px; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: center; }
+.edit:first-child { border-top: 0; }
+.edit input { min-width: 0; }
+.x { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font-size: 18px; }
+.x.arm { background: var(--warn); color: #fff; border-color: var(--warn); font-size: 12px; font-weight: 700; }
+.tpl { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.tpl:first-child { border-top: 0; }
+.tpl .n { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.tpl small { color: var(--ink-soft); display: block; font-weight: 400; }
+.empty { padding: 28px 16px; text-align: center; color: var(--ink-soft); background: var(--surface); border: 1px dashed var(--line); border-radius: 12px; }
+textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-num); font-size: 12px; line-height: 1.4; resize: vertical; }
+.note { font-size: 13px; color: var(--ink-soft); margin: 8px 2px 0; }
+
+/* modal */
+.modal { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 70%, #000 30%); display: none; align-items: flex-end; justify-content: center; }
+.modal.open { display: flex; }
+.sheet {
+  width: 100%; max-width: 560px; max-height: 92%; overflow-y: auto; background: var(--bg);
+  border-radius: 18px 18px 0 0; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.sheet h3 { margin: 0 0 4px; font-size: 20px; }
+.tickets { display: flex; gap: 12px; overflow-x: auto; padding: 8px 0 12px; }
+.tk { flex: 0 0 auto; text-align: center; font-size: 12px; color: var(--ink-soft); }
+.tk canvas { display: block; width: 192px; background: #fff; border: 1px solid var(--line); margin-bottom: 6px; }
+.status { font-size: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); margin-bottom: 12px; }
+.status.err { border-color: var(--warn); color: var(--warn); }
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(150px + env(safe-area-inset-bottom, 0px)); z-index: 30;
+  background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 22px; font-size: 14px; font-weight: 500; max-width: 90%;
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <div><h1 id="shopTitle">市集點餐機</h1><div class="sub num" id="todayLabel"></div></div>
+    <button class="printer" id="printerBtn" data-act="connect"><span class="dot"></span><span id="printerTxt">連接出單機</span></button>
+  </header>
+
+  <!-- 點餐 -->
+  <section class="page active" id="p-order">
+    <h2>品項</h2>
+    <div class="rows" id="menuRows"></div>
+    <h2>用餐方式</h2>
+    <div class="stack">
+      <div class="seg" id="typeSeg">
+        <button data-act="type" data-v="外帶" aria-pressed="true">外帶</button>
+        <button data-act="type" data-v="內用" aria-pressed="false">內用</button>
+      </div>
+      <input class="field" id="tableInp" placeholder="桌號或客人稱呼（選填）" autocomplete="off">
+    </div>
+    <h2>備註</h2>
+    <input class="field" id="noteInp" placeholder="其他備註（選填）" autocomplete="off">
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <!-- 訂單 -->
+  <section class="page" id="p-orders">
+    <h2>今日訂單</h2>
+    <div class="seg three" id="orderSeg" style="margin-bottom:10px">
+      <button data-act="ofilter" data-v="pending" aria-pressed="true">未領取</button>
+      <button data-act="ofilter" data-v="done" aria-pressed="false">已領取</button>
+      <button data-act="ofilter" data-v="all" aria-pressed="false">全部</button>
+    </div>
+    <div id="orderList"></div>
+    <h2>換手機交接</h2>
+    <div class="stack">
+      <div style="display:grid;grid-template-columns:1fr auto;gap:8px">
+        <input class="field num" id="nextNo" inputmode="numeric" aria-label="下一單號">
+        <button class="btn small" data-act="setNext">設定下一單號</button>
+      </div>
+      <button class="btn ghost small" data-act="export">匯出資料（交給另一支手機）</button>
+      <textarea class="field" id="xferBox" placeholder="匯出的代碼會出現在這裡。在另一支手機把代碼貼到這個框，再按「匯入」。"></textarea>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="btn ghost small" data-act="copyXfer">複製代碼</button>
+        <button class="btn small" data-act="import">匯入</button>
+      </div>
+    </div>
+    <p class="note">換人時：原本的手機先按「匯出」並複製代碼，傳給自己（例如 LINE），在新的手機貼上並「匯入」。匯入後單號、今日訂單、菜單都會接上，新手機從下一號繼續。換手後，舊手機不要再點餐。</p>
+  </section>
+
+  <!-- 結算 -->
+  <section class="page" id="p-settle">
+    <h2>結算日期</h2>
+    <select class="field" id="dateSel"></select>
+    <div id="settleBody"></div>
+  </section>
+
+  <!-- 菜單 -->
+  <section class="page" id="p-menu">
+    <h2>店名（印在客人單上）</h2>
+    <input class="field" id="shopInp" autocomplete="off">
+    <h2>出單機紙寬</h2>
+    <div class="seg three" id="paperSeg">
+      <button data-act="paper" data-v="50" aria-pressed="false">50mm 紙</button>
+      <button data-act="paper" data-v="58" aria-pressed="false">58mm 紙</button>
+      <button data-act="paper" data-v="80" aria-pressed="false">80mm 紙</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+      <label class="note" style="margin:0">印寬（點）<input class="field num" id="widthInp" inputmode="numeric" aria-label="印寬（點）"></label>
+      <label class="note" style="margin:0">左側留白（點）<input class="field num" id="offInp" inputmode="numeric" aria-label="左側留白（點）"></label>
+    </div>
+    <p class="note">8 點 = 1mm。印出來右邊被切掉，就把印寬調小；整張偏左，就加大左側留白。用下面的測試列印看尺標。</p>
+    <div style="margin-top:8px"><button class="btn ghost small" data-act="testPrint">測試列印（連線後用）</button></div>
+    <h2>廚房單</h2>
+    <div class="seg" id="splitSeg">
+      <button data-act="split" data-v="1" aria-pressed="false">依品項分開印</button>
+      <button data-act="split" data-v="0" aria-pressed="false">合併一張</button>
+    </div>
+    <p class="note">分開印時，每個品項一張單，都印同一個取餐單號，並標示第幾張、共幾張。</p>
+    <h2>送出後</h2>
+    <div class="seg" id="autoSeg">
+      <button data-act="auto" data-v="0" aria-pressed="false">手動逐張列印</button>
+      <button data-act="auto" data-v="1" aria-pressed="false">自動全部列印</button>
+    </div>
+    <p class="note">機器要手撕單時選手動：送出後逐張按「印這張」，撕完再印下一張。</p>
+    <h2>本次菜單</h2>
+    <div class="rows" id="editRows"></div>
+    <div style="margin-top:8px"><button class="btn ghost small" data-act="addItem">＋ 新增品項</button></div>
+    <h2>菜單範本</h2>
+    <div class="stack">
+      <div style="display:grid;grid-template-columns:1fr auto;gap:8px">
+        <input class="field" id="tplName" placeholder="範本名稱，例如：假日市集" autocomplete="off">
+        <button class="btn small" data-act="saveTpl">儲存目前菜單</button>
+      </div>
+      <div class="rows" id="tplRows"></div>
+    </div>
+    <p class="note">換市集時，套用範本或直接改上面的品項與價格。已送出的訂單不會受影響。</p>
+    <h2>出單機診斷</h2>
+    <p class="note" style="margin-top:0">連線了但印不出來時使用。依序按下面的按鈕，看出單機有沒有反應。</p>
+    <div class="stack">
+      <div class="seg" id="imgSeg">
+        <button data-act="imgMode" data-v="std" aria-pressed="false">圖片指令：標準</button>
+        <button data-act="imgMode" data-v="esc" aria-pressed="false">圖片指令：相容</button>
+      </div>
+      <div class="seg three" id="slowSeg">
+        <button data-act="xfer" data-v="resp" aria-pressed="false">確認式（建議）</button>
+        <button data-act="xfer" data-v="fast" aria-pressed="false">一般</button>
+        <button data-act="xfer" data-v="slow" aria-pressed="false">慢速</button>
+      </div>
+      <button class="btn small" data-act="testPrint">送出圖片測試（測試列印）</button>
+      <button class="btn ghost small" data-act="reconnect">重新選擇出單機</button>
+      <button class="btn ghost small" data-act="diagScan">列出藍牙通道</button>
+      <div id="diagOut"></div>
+      <button class="btn small" data-act="diagAuto">自動測試所有通道（每個印一行編號）</button>
+      <button class="btn ghost small" data-act="diagEsc">送出文字測試（ESC/POS）</button>
+      <button class="btn ghost small" data-act="diagTspl">送出標籤測試（TSPL）</button>
+      <button class="btn ghost small" data-act="diagCpcl">送出標籤測試（CPCL）</button>
+      <div class="status" id="diagMsg" style="margin:0">尚未測試</div>
+    </div>
+  </section>
+</div>
+
+<div class="bar" id="bar"><button class="pstat" id="pstat" data-act="retryPrint" hidden></button><div class="in">
+  <div class="sum"><small id="cartCount">尚未點餐</small><b id="cartTotal">$0</b></div>
+  <button class="btn ghost small" data-act="clearCart" id="clearBtn">清空</button>
+  <button class="btn" id="submitBtn" data-act="submit" disabled>送出</button>
+</div></div>
+
+<nav class="tabs"><div class="in" role="tablist">
+  <button role="tab" data-act="tab" data-v="order" aria-selected="true">點餐</button>
+  <button role="tab" data-act="tab" data-v="orders" aria-selected="false">訂單</button>
+  <button role="tab" data-act="tab" data-v="settle" aria-selected="false">結算</button>
+  <button role="tab" data-act="tab" data-v="menu" aria-selected="false">菜單</button>
+</div></nav>
+
+<div class="modal" id="modal"><div class="sheet">
+  <h3 id="mTitle">單據</h3>
+  <div class="status" id="mStatus"></div>
+  <div class="tickets" id="mTickets"></div>
+  <button class="btn ghost small" style="width:100%;margin-bottom:8px" data-act="reprintAll">全部連續印出</button>
+  <button class="btn" style="width:100%" data-act="closeModal">完成，下一單</button>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'market-pos-v1';
+  var SAMPLE_MENU = [
+    { id: 'm1', name: '杜卡舒服', price: 260 },
+    { id: 'm2', name: '香草櫛瓜墨西哥', price: 250 },
+    { id: 'm3', name: '羽衣燻菇', price: 230 },
+    { id: 'm4', name: '水牛城手撕菇', price: 210 }
+  ];
+  var NOTE_CHIPS = ['切半', '自備盒'];
+  var state = { shop: '我的攤位', menu: SAMPLE_MENU.slice(), templates: [], orders: [], counter: {}, width: 376, offset: 96, split: true, imgMode: 'std', slow: false, xfer: 'resp', autoPrint: false };
+  var cart = {}, orderType = '外帶', chipsOn = {}, tab = 'order', lastOrder = null, armed = null, settleDate = null;
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (raw) { var s = JSON.parse(raw); if (s && s.menu) state = Object.assign(state, s); }
+    } catch (e) {}
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function timeStr(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function money(n) { return '$' + n.toLocaleString('en-US'); }
+  function uid() { return 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  var toastT;
+  function updateLabel() {
+    var d = dateKey(new Date());
+    $('todayLabel').textContent = d + '　下一單 #' + pad((state.counter[d] || 0) + 1);
+  }
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT);
+    toastT = setTimeout(function () { t.hidden = true; }, 2200);
+  }
+
+  /* ---------- 點餐 ---------- */
+  function renderMenu() {
+    var h = '';
+    state.menu.forEach(function (it) {
+      var q = cart[it.id] || 0;
+      h += '<div class="row' + (q ? ' has' : '') + '"><div class="name">' + esc(it.name) + '<div class="price">' + money(it.price) + '</div></div>' +
+        '<div class="stepper"><button data-act="dec" data-id="' + it.id + '" aria-label="減少 ' + esc(it.name) + '"' + (q ? '' : ' style="visibility:hidden"') + '>−</button>' +
+        '<span class="qty">' + (q || '') + '</span>' +
+        '<button class="plus" data-act="inc" data-id="' + it.id + '" aria-label="增加 ' + esc(it.name) + '">＋</button></div></div>';
+    });
+    $('menuRows').innerHTML = h || '<div class="empty">菜單是空的，到「菜單」頁新增品項。</div>';
+    renderBar();
+  }
+  function cartItems() {
+    return state.menu.filter(function (it) { return cart[it.id]; }).map(function (it) {
+      return { id: it.id, name: it.name, price: it.price, qty: cart[it.id] };
+    });
+  }
+  function renderBar() {
+    var items = cartItems(), n = 0, total = 0;
+    items.forEach(function (i) { n += i.qty; total += i.qty * i.price; });
+    $('cartCount').textContent = n ? n + ' 份' : '尚未點餐';
+    $('cartTotal').textContent = money(total);
+    $('submitBtn').disabled = !n;
+    $('clearBtn').style.visibility = n ? 'visible' : 'hidden';
+    $('bar').style.display = (tab === 'order') ? '' : 'none';
+  }
+  function renderChips() {
+    $('chips').innerHTML = NOTE_CHIPS.map(function (c) {
+      return '<button class="chip" data-act="chip" data-v="' + c + '" aria-pressed="' + !!chipsOn[c] + '">' + c + '</button>';
+    }).join('');
+  }
+  function submitOrder() {
+    var items = cartItems(); if (!items.length) return;
+    var now = new Date(), dk = dateKey(now);
+    state.counter[dk] = (state.counter[dk] || 0) + 1;
+    var notes = Object.keys(chipsOn).filter(function (k) { return chipsOn[k]; });
+    var free = $('noteInp').value.trim(); if (free) notes.push(free);
+    var total = items.reduce(function (s, i) { return s + i.qty * i.price; }, 0);
+    var order = { id: uid(), no: state.counter[dk], date: dk, time: timeStr(now), type: orderType,
+      table: $('tableInp').value.trim(), note: notes.join('、'), items: items, total: total, void: false };
+    state.orders.push(order); save(); updateBadge();
+    updateLabel();
+    cart = {}; chipsOn = {}; $('noteInp').value = ''; $('tableInp').value = '';
+    renderMenu(); renderChips();
+    window.scrollTo(0, 0);
+    if (state.autoPrint) enqueuePrint(order); else openTickets(order, true);
+  }
+
+  /* ---------- 單據繪製（58mm = 384 點） ---------- */
+  var W = 384, PAD = 6, FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+  function curW() { return Math.max(160, Math.min(576, Math.round((+state.width || 352) / 8) * 8)); }
+  function curOff() { return Math.max(0, Math.min(160, Math.round((+state.offset || 0) / 8) * 8)); }
+  function finalize(c) {
+    var off = curOff(); if (!off) return c;
+    var o = document.createElement('canvas'); o.width = c.width + off; o.height = c.height;
+    var x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, off, 0);
+    return o;
+  }
+  function font(s, b) { return (b ? '700 ' : '400 ') + s + 'px ' + FONT; }
+  function wrap(ctx, text, maxW) {
+    var out = [], line = '';
+    String(text).split('\n').forEach(function (para) {
+      line = '';
+      for (var i = 0; i < para.length; i++) {
+        var t = line + para[i];
+        if (ctx.measureText(t).width > maxW && line) { out.push(line); line = para[i]; } else line = t;
+      }
+      out.push(line);
+    });
+    return out;
+  }
+  function renderLines(lines) {
+    var tmp = document.createElement('canvas').getContext('2d');
+    function pass(ctx, draw) {
+      var y = 8;
+      lines.forEach(function (L) {
+        if (L.t === 'gap') { y += L.h; return; }
+        if (L.t === 'rule') {
+          if (draw) { ctx.fillStyle = '#000'; for (var x = PAD; x < W - PAD; x += 8) ctx.fillRect(x, y + 3, 5, 2); }
+          y += 10; return;
+        }
+        ctx.font = font(L.s, L.b);
+        var lh = Math.round(L.s * 1.22);
+        if (L.t === 'pair') {
+          var rw = ctx.measureText(L.r).width, ls = wrap(ctx, L.l, W - PAD * 2 - rw - 10);
+          ls.forEach(function (s, i) {
+            if (draw) {
+              ctx.fillStyle = '#000'; ctx.textBaseline = 'top'; ctx.textAlign = 'left'; ctx.fillText(s, PAD, y);
+              if (i === 0) { ctx.textAlign = 'right'; ctx.fillText(L.r, W - PAD, y); }
+            }
+            y += lh;
+          });
+        } else {
+          wrap(ctx, L.text, W - PAD * 2).forEach(function (s) {
+            if (draw) {
+              ctx.fillStyle = '#000'; ctx.textBaseline = 'top';
+              var a = L.a || 'left'; ctx.textAlign = a;
+              ctx.fillText(s, a === 'center' ? W / 2 : a === 'right' ? W - PAD : PAD, y);
+            }
+            y += lh;
+          });
+        }
+      });
+      return y + 8;
+    }
+    var h = pass(tmp, false);
+    var c = document.createElement('canvas'); c.width = W; c.height = h;
+    var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, h);
+    pass(ctx, true);
+    return c;
+  }
+  function typeLine(o) { return o.type + (o.table ? '　' + o.table : ''); }
+  function customerTicket(o) {
+    var L = [
+      { t: 'text', s: 30, b: true, a: 'center', text: state.shop },
+      { t: 'gap', h: 4 },
+      { t: 'text', s: 20, a: 'center', text: '單號 ' + pad(o.no) + '　' + o.date + ' ' + o.time },
+      { t: 'text', s: 20, a: 'center', text: typeLine(o) },
+      { t: 'rule' }
+    ];
+    o.items.forEach(function (i) {
+      L.push({ t: 'pair', s: 22, b: true, l: i.name + (i.qty > 1 ? ' ×' + i.qty : ''), r: money(i.qty * i.price) });
+      if (i.qty > 1) L.push({ t: 'text', s: 18, text: '  ' + money(i.price) + ' × ' + i.qty });
+    });
+    L.push({ t: 'rule' });
+    L.push({ t: 'text', s: 22, b: true, text: '共 ' + o.items.reduce(function (a, i) { return a + i.qty; }, 0) + ' 份' });
+    L.push({ t: 'pair', s: 28, b: true, l: '合計', r: money(o.total) });
+    if (o.note) L.push({ t: 'text', s: 18, text: '備註：' + o.note });
+    L.push({ t: 'gap', h: 8 }, { t: 'text', s: 20, a: 'center', text: '謝謝光臨' }, { t: 'gap', h: 8 });
+    return renderLines(L);
+  }
+  function kitchenTicket(o, items, k, n) {
+    var L = [
+      { t: 'text', s: 20, a: 'center', text: '廚房單　' + o.time + (n > 1 ? '　' + k + '/' + n : '') },
+      { t: 'text', s: 64, b: true, a: 'center', text: '#' + pad(o.no) },
+      { t: 'text', s: 32, b: true, a: 'center', text: typeLine(o) },
+      { t: 'rule' }
+    ];
+    items.forEach(function (i) { L.push({ t: 'text', s: 34, b: true, text: i.qty + ' × ' + i.name }); L.push({ t: 'gap', h: 4 }); });
+    if (o.note) { L.push({ t: 'rule' }); L.push({ t: 'text', s: 30, b: true, text: '※ ' + o.note }); }
+    L.push({ t: 'gap', h: 8 });
+    return renderLines(L);
+  }
+  function kitchenSet(o) {
+    W = curW();
+    var groups = state.split === false ? [o.items] : o.items.map(function (i) { return [i]; });
+    return groups.map(function (g, k) { return finalize(kitchenTicket(o, g, k + 1, groups.length)); });
+  }
+  function makeTicket(kind, o) { W = curW(); return finalize(customerTicket(o)); }
+
+  function testTicket() {
+    W = curW();
+    var h = 250, c = document.createElement('canvas'); c.width = W; c.height = h;
+    var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, h); x.fillStyle = '#000';
+    x.fillRect(0, 0, W, 3); x.fillRect(0, h - 3, W, 3); x.fillRect(0, 0, 3, h); x.fillRect(W - 3, 0, 3, h);
+    x.textBaseline = 'top'; x.textAlign = 'center';
+    x.font = font(28, true); x.fillText('測試列印', W / 2, 14);
+    x.font = font(18, false); x.fillText('印寬 ' + (W / 8) + 'mm　留白 ' + (curOff() / 8) + 'mm', W / 2, 52);
+    x.fillText('四邊黑線都看得到才算正確', W / 2, 78);
+    for (var mm = 0; mm * 8 <= W; mm += 5) {
+      var px = mm * 8, big = mm % 10 === 0;
+      x.fillRect(Math.min(px, W - 2), 112, 2, big ? 26 : 14);
+      if (big) { x.font = font(16, false); x.textAlign = px === 0 ? 'left' : 'center'; x.fillText(String(mm), Math.min(px + (px === 0 ? 6 : 0), W - 12), 142); }
+    }
+    x.textAlign = 'center'; x.font = font(16, false); x.fillText('尺標單位 mm，看最右邊印到幾', W / 2, 176);
+    x.font = font(22, true); x.textAlign = 'left'; x.fillText('杜卡舒服', 10, 204); x.textAlign = 'right'; x.fillText('$260', W - 10, 204);
+    return finalize(c);
+  }
+
+  /* ---------- 藍牙出單 ---------- */
+  var SERVICES = ['000018f0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb',
+    '0000fff0-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000ffb0-0000-1000-8000-00805f9b34fb', '0000fee7-0000-1000-8000-00805f9b34fb',
+    '0000ff12-0000-1000-8000-00805f9b34fb', '0000ffe5-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb',
+    '0000ffd0-0000-1000-8000-00805f9b34fb', '0000fe00-0000-1000-8000-00805f9b34fb', '0000ff10-0000-1000-8000-00805f9b34fb',
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e', 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f', '0000180a-0000-1000-8000-00805f9b34fb'];
+  var dev = null, chr = null;
+  function setPrinter(on, name) {
+    $('printerBtn').classList.toggle('on', on);
+    $('printerTxt').textContent = on ? (name || '已連線') : '連接出單機';
+  }
+  function btReady() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
+  async function findChar(server) {
+    if (state.chan) { try { var sv = await server.getPrimaryService(state.chan.svc); return await sv.getCharacteristic(state.chan.uuid); } catch (e) {} }
+    var svcs = await server.getPrimaryServices();
+    for (var i = 0; i < svcs.length; i++) {
+      var cs = await svcs[i].getCharacteristics();
+      for (var j = 0; j < cs.length; j++) if (cs[j].properties.writeWithoutResponse || cs[j].properties.write) return cs[j];
+    }
+    throw new Error('找不到可寫入的出單通道');
+  }
+  async function connect() {
+    if (!btReady()) throw new Error('NOBT');
+    if (!dev) {
+      dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+      dev.addEventListener('gattserverdisconnected', function () { chr = null; setPrinter(false); });
+    }
+    var server = dev.gatt.connected ? dev.gatt : await dev.gatt.connect();
+    chr = await findChar(server);
+    setPrinter(true, dev.name || '已連線');
+  }
+  function raster(canvas) {
+    var w = canvas.width, h = canvas.height, bw = w / 8;
+    var d = canvas.getContext('2d').getImageData(0, 0, w, h).data, out = new Uint8Array(8 + bw * h);
+    out.set([0x1d, 0x76, 0x30, 0, bw & 255, bw >> 8, h & 255, h >> 8]);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var p = (y * w + x) * 4, lum = d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11;
+      if (lum < 150) out[8 + y * bw + (x >> 3)] |= 0x80 >> (x & 7);
+    }
+    return out;
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  var chunk = 100;
+  async function writeAll(bytes) {
+    var mode = state.xfer || 'resp', i = 0;
+    var size = mode === 'slow' ? 20 : (mode === 'resp' ? 180 : chunk);
+    while (i < bytes.length) {
+      var part = bytes.slice(i, i + size);
+      try {
+        if (mode === 'resp' && chr.properties.write) {
+          if (chr.writeValueWithResponse) await chr.writeValueWithResponse(part); else await chr.writeValue(part);
+        } else if (chr.properties.writeWithoutResponse) await chr.writeValueWithoutResponse(part);
+        else await chr.writeValue(part);
+      } catch (e) {
+        if (size > 20) { size = size > 100 ? 100 : 20; chunk = Math.min(chunk, size); continue; }
+        throw e;
+      }
+      i += part.length;
+      if (mode === 'slow') await sleep(25); else if (mode === 'fast') await sleep(chunk > 20 ? 12 : 8);
+    }
+  }
+  async function escImage(canvas) {
+    var w = canvas.width, h = canvas.height, d = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    await writeAll(new Uint8Array([0x1b, 0x33, 24]));
+    for (var y0 = 0; y0 < h; y0 += 24) {
+      var row = [0x1b, 0x2a, 33, w & 255, w >> 8];
+      for (var x = 0; x < w; x++) for (var k = 0; k < 3; k++) {
+        var by = 0;
+        for (var bt = 0; bt < 8; bt++) {
+          var y = y0 + k * 8 + bt;
+          if (y < h) { var p = (y * w + x) * 4; if (d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11 < 150) by |= 0x80 >> bt; }
+        }
+        row.push(by);
+      }
+      row.push(0x0a);
+      await writeAll(new Uint8Array(row));
+      await sleep(30);
+    }
+    await writeAll(new Uint8Array([0x1b, 0x32]));
+  }
+  async function printCanvas(canvas) {
+    if (!chr) await connect();
+    await writeAll(new Uint8Array([0x1b, 0x40]));
+    await sleep(60);
+    if (state.imgMode === 'esc') { await escImage(canvas); }
+    else for (var y0 = 0; y0 < canvas.height; y0 += 96) {
+      var bh = Math.min(96, canvas.height - y0), b = document.createElement('canvas');
+      b.width = canvas.width; b.height = bh;
+      var bx = b.getContext('2d'); bx.fillStyle = '#fff'; bx.fillRect(0, 0, b.width, bh); bx.drawImage(canvas, 0, -y0);
+      await writeAll(raster(b));
+      await sleep(state.xfer === 'resp' ? 0 : 40);
+    }
+    await writeAll(new Uint8Array([0x1b, 0x64, 4]));
+  }
+
+  /* ---------- 出單機診斷 ---------- */
+  var diagList = [];
+  function shortU(u) { return /^0000....-0000-1000-8000-00805f9b34fb$/.test(u) ? u.slice(4, 8) : u; }
+  async function diagScan() {
+    if (!btReady()) throw new Error('NOBT');
+    if (!dev) await connect();
+    var server = dev.gatt.connected ? dev.gatt : await dev.gatt.connect();
+    var svcs = await server.getPrimaryServices(); diagList = [];
+    for (var i = 0; i < svcs.length; i++) {
+      var cs = await svcs[i].getCharacteristics();
+      cs.forEach(function (c) {
+        var pr = []; if (c.properties.write) pr.push('write'); if (c.properties.writeWithoutResponse) pr.push('writeNoResp');
+        if (c.properties.notify) pr.push('notify'); if (c.properties.read) pr.push('read');
+        diagList.push({ svc: svcs[i].uuid, uuid: c.uuid, props: pr, ch: c });
+      });
+    }
+    var h = diagList.length ? '' : '沒有找到任何通道。請按「重新選擇出單機」再試。';
+    diagList.forEach(function (d, i) {
+      var can = d.props.indexOf('write') >= 0 || d.props.indexOf('writeNoResp') >= 0;
+      h += '<div class="tpl"><div class="n" style="font-size:13px;font-weight:500">#' + (i + 1) + '　服務 ' + esc(shortU(d.svc)) + '<small>通道 ' + esc(shortU(d.uuid)) + '　' + esc(d.props.join(' / ')) + (d.ch === chr ? '　（目前使用）' : '') + '</small></div>' +
+        (can ? '<button class="btn ghost small" data-act="useChar" data-i="' + i + '">改用</button>' : '') + '</div>';
+    });
+    $('diagOut').innerHTML = '<div class="rows">' + h + '</div>';
+  }
+  async function diagAuto() {
+    var n = 0, enc = new TextEncoder();
+    for (var i = 0; i < diagList.length; i++) {
+      var d = diagList[i];
+      if (d.props.indexOf('write') < 0 && d.props.indexOf('writeNoResp') < 0) continue;
+      chr = d.ch;
+      $('diagMsg').textContent = '測試 #' + (i + 1) + '…';
+      try {
+        await writeAll(new Uint8Array([0x1b, 0x40].concat(Array.from(enc.encode('CH #' + (i + 1) + ' ' + shortU(d.uuid).slice(0, 8) + '\n\n')), [0x1b, 0x64, 3])));
+        n++;
+      } catch (e) {}
+      await sleep(1800);
+    }
+    return n;
+  }
+  async function reconnectNew() {
+    try { if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch (e) {}
+    dev = null; chr = null; setPrinter(false);
+    await connect();
+  }
+  async function diagSend(kind) {
+    if (!chr) await connect();
+    var enc = new TextEncoder(), bytes;
+    if (kind === 'esc') bytes = new Uint8Array([0x1b, 0x40].concat(Array.from(enc.encode('HELLO 12345\n\n')), [0x1b, 0x64, 4]));
+    else if (kind === 'tspl') bytes = enc.encode('SIZE 50 mm,30 mm\r\nGAP 2 mm,0 mm\r\nCLS\r\nTEXT 20,20,"3",0,1,1,"HELLO"\r\nPRINT 1\r\n');
+    else bytes = enc.encode('! 0 200 200 240 1\r\nTEXT 4 0 20 20 HELLO\r\nPRINT\r\n');
+    await writeAll(bytes);
+  }
+  function btMessage(e) {
+    if (e && e.message === 'NOBT') return '這個瀏覽器不支援藍牙列印。iPhone 請用 Bluefy 瀏覽器開啟，Android 請用 Chrome。';
+    if (e && e.name === 'NotFoundError') return '沒有選擇出單機。';
+    if (e && (e.name === 'SecurityError' || e.name === 'NotAllowedError')) return '這個頁面被限制使用藍牙。請改用瀏覽器直接開啟本頁網址（Android Chrome 或 iPhone 的 Bluefy）。';
+    return '列印失敗：' + (e && e.message ? e.message : e);
+  }
+
+  /* ---------- 單據視窗 ---------- */
+  function setStatus(msg, err) { var s = $('mStatus'); s.textContent = msg; s.classList.toggle('err', !!err); }
+  var ticketList = [];
+  function openTickets(o, auto) {
+    lastOrder = o;
+    $('mTitle').textContent = '單號 ' + pad(o.no) + '　' + money(o.total);
+    var cc = makeTicket('customer', o), ks = kitchenSet(o);
+    var box = $('mTickets'); box.innerHTML = '';
+    ticketList = [{ label: '客人單', canvas: cc }].concat(ks.map(function (c, i) { return { label: '廚房單' + (ks.length > 1 ? ' ' + (i + 1) + '/' + ks.length : ''), canvas: c }; }));
+    ticketList.forEach(function (t, idx) {
+      var d = document.createElement('div'); d.className = 'tk'; d.appendChild(t.canvas);
+      var l = document.createElement('div'); l.textContent = t.label; l.style.marginBottom = '6px'; d.appendChild(l);
+      var pb = document.createElement('button'); pb.className = 'btn small'; pb.style.width = '192px'; pb.dataset.act = 'printTk'; pb.dataset.i = idx; pb.textContent = '印這張'; d.appendChild(pb);
+      box.appendChild(d);
+    });
+    $('modal').classList.add('open');
+    var hint = chr ? '按每張下方的「印這張」，撕下後再印下一張。' : (btReady() ? '出單機尚未連線。請先到點餐頁按右上角「連接出單機」。' : '這個瀏覽器無法藍牙列印，單據僅供預覽。');
+    setStatus((auto ? '訂單已儲存。' : '') + hint, false);
+  }
+  var printQ = [], failedQ = [], printing = false, pT;
+  function pstat(kind, msg) {
+    var el = $('pstat'); clearTimeout(pT);
+    if (!kind) { el.hidden = true; return; }
+    el.hidden = false; el.className = 'pstat ' + kind; el.textContent = msg;
+    if (kind === 'ok') pT = setTimeout(function () { el.hidden = true; }, 4000);
+  }
+  async function printOrder(o) {
+    await printCanvas(makeTicket('customer', o));
+    var ks = kitchenSet(o);
+    for (var i = 0; i < ks.length; i++) { await sleep(300); await printCanvas(ks[i]); }
+  }
+  function enqueuePrint(o) { printQ.push(o); runQ(); }
+  async function runQ() {
+    if (printing) return;
+    printing = true;
+    var last = null;
+    while (printQ.length) {
+      var o = printQ[0];
+      pstat('busy', '列印中 #' + pad(o.no) + '…' + (printQ.length > 1 ? '（還有 ' + (printQ.length - 1) + ' 單排隊）' : ''));
+      try { await printOrder(o); printQ.shift(); last = o; }
+      catch (e) {
+        failedQ = failedQ.concat(printQ); printQ = [];
+        var nos = failedQ.map(function (x) { return '#' + pad(x.no); }).join('、');
+        pstat('err', nos + ' 未印出。' + btMessage(e) + '（點這裡重印）');
+        printing = false; return;
+      }
+    }
+    printing = false;
+    if (last) pstat('ok', '已印出 #' + pad(last.no));
+  }
+  function retryPrint() { if (!failedQ.length) { pstat(null); return; } printQ = failedQ; failedQ = []; runQ(); }
+  async function printBoth(o) {
+    try {
+      await printCanvas(makeTicket('customer', o));
+      var ks = kitchenSet(o);
+      for (var i = 0; i < ks.length; i++) { await sleep(300); await printCanvas(ks[i]); }
+      setStatus('已印出客人單 1 張、廚房單 ' + ks.length + ' 張。');
+    } catch (e) { setStatus(btMessage(e), true); }
+  }
+  async function reprintAll() {
+    setStatus('列印中…');
+    try {
+      for (var i = 0; i < ticketList.length; i++) { await printCanvas(ticketList[i].canvas); await sleep(300); }
+      setStatus('已全部印出。');
+    } catch (e) { setStatus(btMessage(e), true); }
+  }
+  async function reprint(kind) {
+    if (!lastOrder) return;
+    setStatus('列印中…');
+    try {
+      if (kind === 'kitchen') { var ks = kitchenSet(lastOrder); for (var i = 0; i < ks.length; i++) { await printCanvas(ks[i]); await sleep(300); } setStatus('已印出廚房單 ' + ks.length + ' 張。'); }
+      else { await printCanvas(makeTicket('customer', lastOrder)); setStatus('已印出客人單。'); }
+    }
+    catch (e) { setStatus(btMessage(e), true); }
+  }
+
+  /* ---------- 訂單 ---------- */
+  var orderFilter = 'pending';
+  function pendingCount() { var t = dateKey(new Date()); return state.orders.filter(function (o) { return o.date === t && !o.void && !o.picked; }).length; }
+  function updateBadge() {
+    var n = pendingCount(), el = document.querySelector('nav.tabs button[data-v="orders"]');
+    if (el) el.textContent = n ? '訂單 (' + n + ')' : '訂單';
+  }
+  function renderOrders() {
+    var today = dateKey(new Date());
+    var all = state.orders.filter(function (o) { return o.date === today; });
+    var P = all.filter(function (o) { return !o.void && !o.picked; }), D = all.filter(function (o) { return !o.void && o.picked; });
+    var labels = { pending: '未領取 ' + P.length, done: '已領取 ' + D.length, all: '全部 ' + all.length };
+    document.querySelectorAll('#orderSeg button').forEach(function (x) { x.textContent = labels[x.dataset.v]; x.setAttribute('aria-pressed', String(x.dataset.v === orderFilter)); });
+    if (document.activeElement !== $('nextNo')) $('nextNo').value = (state.counter[today] || 0) + 1;
+    var list = orderFilter === 'pending' ? P : orderFilter === 'done' ? D.slice().reverse() : all.slice().reverse();
+    if (!list.length) { $('orderList').innerHTML = '<div class="empty">' + (orderFilter === 'pending' ? '沒有未領取的訂單。' : orderFilter === 'done' ? '還沒有已領取的訂單。' : '今天還沒有訂單。') + '</div>'; return; }
+    $('orderList').innerHTML = list.map(function (o) {
+      return '<div class="order' + (o.void ? ' void' : (o.picked ? ' done' : '')) + '"><div class="hd"><span class="no">#' + pad(o.no) + '<span class="tag">' + esc(typeLine(o)) + '</span>' +
+        (o.void ? '<span class="tag">已作廢</span>' : '') + (o.picked && !o.void ? '<span class="tag">已領取 ' + esc(o.pickedAt || '') + '</span>' : '') + '</span>' +
+        '<span class="num">' + money(o.total) + '</span></div><div class="meta num">' + o.time + '</div>' +
+        '<ul>' + o.items.map(function (i) { return '<li>' + esc(i.name) + ' × ' + i.qty + '</li>'; }).join('') + '</ul>' +
+        (o.note ? '<div class="meta">備註：' + esc(o.note) + '</div>' : '') +
+        '<div class="acts">' +
+        (!o.void && !o.picked ? '<button class="btn small" data-act="pick" data-id="' + o.id + '">已領取</button>' : '') +
+        (!o.void && o.picked ? '<button class="btn ghost small" data-act="unpick" data-id="' + o.id + '">取消領取</button>' : '') +
+        '<button class="btn ghost small" data-act="view" data-id="' + o.id + '">看單據 / 重印</button>' +
+        (o.void ? '' : '<button class="btn ghost small' + (armed === 'v' + o.id ? ' warn' : '') + '" data-act="void" data-id="' + o.id + '">' + (armed === 'v' + o.id ? '確定作廢' : '作廢') + '</button>') + '</div></div>';
+    }).join('');
+  }
+
+  /* ---------- 結算 ---------- */
+  function settleData(dk) {
+    var os = state.orders.filter(function (o) { return o.date === dk && !o.void; }), map = {}, total = 0, dine = 0, take = 0;
+    os.forEach(function (o) {
+      total += o.total; if (o.type === '內用') dine++; else take++;
+      o.items.forEach(function (i) {
+        var m = map[i.name] || (map[i.name] = { name: i.name, qty: 0, amt: 0 }); m.qty += i.qty; m.amt += i.qty * i.price;
+      });
+    });
+    var rows = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.amt - a.amt; });
+    return { orders: os.length, total: total, dine: dine, take: take, rows: rows };
+  }
+  function renderSettle() {
+    var today = dateKey(new Date()), set = {}; set[today] = 1;
+    state.orders.forEach(function (o) { set[o.date] = 1; });
+    var dates = Object.keys(set).sort().reverse();
+    if (!settleDate || !set[settleDate]) settleDate = today;
+    $('dateSel').innerHTML = dates.map(function (d) { return '<option value="' + d + '"' + (d === settleDate ? ' selected' : '') + '>' + d + (d === today ? '（今天）' : '') + '</option>'; }).join('');
+    var s = settleData(settleDate), b = $('settleBody');
+    if (!s.orders) { b.innerHTML = '<h2>營業額</h2><div class="empty">這天沒有訂單。</div>'; return; }
+    var qty = s.rows.reduce(function (a, r) { return a + r.qty; }, 0);
+    b.innerHTML = '<h2>營業額</h2><div class="kpis"><div class="kpi"><small>總金額</small><b>' + money(s.total) + '</b></div><div class="kpi"><small>訂單數</small><b>' + s.orders + '</b></div>' +
+      '<div class="kpi"><small>內用 / 外帶</small><b>' + s.dine + ' / ' + s.take + '</b></div><div class="kpi"><small>平均客單</small><b>' + money(Math.round(s.total / s.orders)) + '</b></div></div>' +
+      '<h2>品項統計</h2><div class="scroll-x"><table><thead><tr><th>品項</th><th>份數</th><th>金額</th></tr></thead><tbody>' +
+      s.rows.map(function (r) { return '<tr><td>' + esc(r.name) + '</td><td class="num">' + r.qty + '</td><td class="num">' + money(r.amt) + '</td></tr>'; }).join('') +
+      '</tbody><tfoot><tr><td>合計</td><td class="num">' + qty + '</td><td class="num">' + money(s.total) + '</td></tr></tfoot></table></div>' +
+      '<div style="margin-top:12px"><button class="btn ghost small" data-act="copyCsv">複製統計表（貼到試算表）</button></div>' +
+      '<p class="note">已作廢的訂單不計入。</p>';
+  }
+  function copyCsv() {
+    var s = settleData(settleDate), txt = '日期\t品項\t份數\t金額\n';
+    s.rows.forEach(function (r) { txt += settleDate + '\t' + r.name + '\t' + r.qty + '\t' + r.amt + '\n'; });
+    txt += settleDate + '\t合計\t' + s.rows.reduce(function (a, r) { return a + r.qty; }, 0) + '\t' + s.total + '\n';
+    copyText(txt, '已複製，可貼到 Excel 或 Google 試算表');
+  }
+  function copyText(txt, msg) {
+    var done = function () { toast(msg); };
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { toast('複製失敗，請手動選取複製'); } ta.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fallback); else fallback();
+  }
+
+  /* ---------- 換手機交接 ---------- */
+  function maxNo(dk) { return state.orders.filter(function (o) { return o.date === dk; }).reduce(function (m, o) { return Math.max(m, o.no); }, 0); }
+  function setNext() {
+    var dk = dateKey(new Date()), n = parseInt($('nextNo').value, 10);
+    if (!n || n < 1) { toast('請輸入大於 0 的號碼'); return; }
+    state.counter[dk] = n - 1; save(); updateLabel();
+    toast(n <= maxNo(dk) ? '已設定，但今天已有 #' + pad(maxNo(dk)) + '，號碼可能重複' : '下一單號 #' + pad(n));
+  }
+  function exportData() {
+    var dk = dateKey(new Date());
+    var payload = { v: 1, date: dk, shop: state.shop, menu: state.menu, counter: Math.max(state.counter[dk] || 0, maxNo(dk)),
+      orders: state.orders.filter(function (o) { return o.date === dk; }) };
+    $('xferBox').value = 'POS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    toast('已產生代碼，請按「複製代碼」');
+  }
+  function importData() {
+    var raw = $('xferBox').value.trim(), p;
+    try {
+      if (raw.indexOf('POS1:') !== 0) throw 0;
+      p = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
+      if (!p || !Array.isArray(p.orders) || !Array.isArray(p.menu)) throw 0;
+    } catch (e) { toast('代碼無法讀取，請確認完整貼上'); return; }
+    var dk = dateKey(new Date());
+    if (p.date !== dk) { toast('代碼是 ' + p.date + ' 的資料，與今天不同日'); return; }
+    var have = {}; state.orders.forEach(function (o) { have[o.id] = o; });
+    var added = 0;
+    p.orders.forEach(function (o) {
+      var m = have[o.id];
+      if (!m) { state.orders.push(o); added++; }
+      else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.void && !m.void) m.void = true; }
+    });
+    state.counter[dk] = Math.max(state.counter[dk] || 0, p.counter || 0, maxNo(dk));
+    state.menu = p.menu; state.shop = p.shop || state.shop; cart = {};
+    save(); $('xferBox').value = ''; $('shopTitle').textContent = state.shop;
+    renderMenu(); renderOrders(); updateLabel(); updateBadge();
+    toast('已匯入 ' + added + ' 張訂單，下一單 #' + pad(state.counter[dk] + 1));
+  }
+
+  /* ---------- 菜單編輯 ---------- */
+  function renderMenuEdit() {
+    $('shopInp').value = state.shop;
+    var PRE = { 50: 376, 58: 384, 80: 576 };
+    document.querySelectorAll('#paperSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String(curW() === PRE[x.dataset.v])); });
+    document.querySelectorAll('#autoSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String(!!state.autoPrint === (x.dataset.v === '1'))); });
+    document.querySelectorAll('#splitSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.split !== false) === (x.dataset.v === '1'))); });
+    document.querySelectorAll('#imgSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.imgMode || 'std') === x.dataset.v)); });
+    document.querySelectorAll('#slowSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.xfer || 'resp') === x.dataset.v)); });
+    if (document.activeElement !== $('widthInp')) $('widthInp').value = curW();
+    if (document.activeElement !== $('offInp')) $('offInp').value = curOff();
+    $('editRows').innerHTML = state.menu.map(function (it) {
+      return '<div class="edit"><input class="field" data-f="name" data-id="' + it.id + '" value="' + esc(it.name) + '" aria-label="品名">' +
+        '<input class="field num" data-f="price" data-id="' + it.id + '" value="' + it.price + '" inputmode="numeric" aria-label="價格">' +
+        '<button class="x' + (armed === 'd' + it.id ? ' arm' : '') + '" data-act="del" data-id="' + it.id + '" aria-label="刪除">' + (armed === 'd' + it.id ? '確定' : '✕') + '</button></div>';
+    }).join('') || '<div class="empty">還沒有品項。</div>';
+    $('tplRows').innerHTML = state.templates.map(function (t, i) {
+      return '<div class="tpl"><div class="n">' + esc(t.name) + '<small>' + t.items.length + ' 項</small></div>' +
+        '<button class="btn ghost small" data-act="applyTpl" data-i="' + i + '">套用</button>' +
+        '<button class="x' + (armed === 't' + i ? ' arm' : '') + '" data-act="delTpl" data-i="' + i + '" aria-label="刪除範本">' + (armed === 't' + i ? '確定' : '✕') + '</button></div>';
+    }).join('') || '<div class="empty">還沒有範本。改好菜單後，輸入名稱按「儲存目前菜單」。</div>';
+  }
+  function arm(key, fn) {
+    if (armed === key) { armed = null; fn(); return; }
+    armed = key; rerender(); setTimeout(function () { if (armed === key) { armed = null; rerender(); } }, 3000);
+  }
+
+  /* ---------- 導覽與事件 ---------- */
+  function rerender() {
+    if (tab === 'orders') renderOrders(); else if (tab === 'menu') renderMenuEdit();
+  }
+  function setTab(t) {
+    tab = t; armed = null;
+    ['order', 'orders', 'settle', 'menu'].forEach(function (k) { $('p-' + k).classList.toggle('active', k === t); });
+    document.querySelectorAll('nav.tabs button').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.v === t); });
+    if (t === 'orders') renderOrders(); if (t === 'settle') renderSettle(); if (t === 'menu') renderMenuEdit(); if (t === 'order') renderMenu();
+    renderBar(); window.scrollTo(0, 0);
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var a = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
+    if (a === 'tab') setTab(v);
+    else if (a === 'inc') { cart[id] = (cart[id] || 0) + 1; renderMenu(); }
+    else if (a === 'dec') { cart[id] = Math.max(0, (cart[id] || 0) - 1); if (!cart[id]) delete cart[id]; renderMenu(); }
+    else if (a === 'clearCart') { cart = {}; renderMenu(); }
+    else if (a === 'type') { orderType = v; document.querySelectorAll('#typeSeg button').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.v === v); }); }
+    else if (a === 'chip') { chipsOn[v] = !chipsOn[v]; b.setAttribute('aria-pressed', !!chipsOn[v]); }
+    else if (a === 'submit') submitOrder();
+    else if (a === 'retryPrint') retryPrint();
+    else if (a === 'closeModal') $('modal').classList.remove('open');
+    else if (a === 'reprint') reprint(v);
+    else if (a === 'reprintAll') reprintAll();
+    else if (a === 'printTk') {
+      var t = ticketList[+b.dataset.i];
+      if (t) {
+        b.disabled = true; setStatus('列印中…'); var t0 = Date.now();
+        printCanvas(t.canvas).then(function () { b.textContent = '已印出 ✓ 再印一次'; b.disabled = false; setStatus('已印出' + t.label + '（傳送用時 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）。請撕下後再印下一張。'); })
+          .catch(function (er) { b.disabled = false; setStatus(btMessage(er), true); });
+      }
+    }
+    else if (a === 'connect') connect().then(function () { toast('出單機已連線'); }).catch(function (er) { toast(btMessage(er)); });
+    else if (a === 'view') { var o = state.orders.find(function (x) { return x.id === id; }); if (o) openTickets(o, false); }
+    else if (a === 'void') arm('v' + id, function () { var o = state.orders.find(function (x) { return x.id === id; }); if (o) { o.void = true; save(); renderOrders(); updateBadge(); toast('已作廢'); } });
+    else if (a === 'paper') { state.width = { 50: 376, 58: 384, 80: 576 }[v]; state.offset = v === '50' ? 96 : 0; save(); renderMenuEdit(); toast(v + 'mm 紙，印寬 ' + (curW() / 8) + 'mm'); }
+    else if (a === 'split') { state.split = v === '1'; save(); renderMenuEdit(); toast(state.split ? '廚房單依品項分開印' : '廚房單合併一張'); }
+    else if (a === 'auto') { state.autoPrint = v === '1'; save(); renderMenuEdit(); toast(state.autoPrint ? '送出後自動全部列印' : '送出後手動逐張列印'); }
+    else if (a === 'imgMode') { state.imgMode = v; save(); renderMenuEdit(); toast(v === 'esc' ? '圖片指令：相容' : '圖片指令：標準'); }
+    else if (a === 'xfer') { state.xfer = v; save(); renderMenuEdit(); toast('傳輸：' + (v === 'resp' ? '確認式' : v === 'fast' ? '一般' : '慢速')); }
+    else if (a === 'reconnect') { $('diagMsg').textContent = '請在清單選出單機…'; reconnectNew().then(function () { $('diagMsg').textContent = '已重新連線，請按「列出藍牙通道」。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
+    else if (a === 'diagScan') { $('diagMsg').textContent = '讀取中…'; diagScan().then(function () { $('diagMsg').textContent = '共 ' + diagList.length + ' 個通道。請把這個畫面截圖給我。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
+    else if (a === 'useChar') { var d = diagList[+b.dataset.i]; if (d) { chr = d.ch; state.chan = { svc: d.svc, uuid: d.uuid }; save(); diagScan().catch(function () {}); $('diagMsg').textContent = '已改用通道 ' + shortU(d.uuid) + '，請再按下面的測試。'; } }
+    else if (a === 'diagAuto') { if (!diagList.length) { $('diagMsg').textContent = '請先按「列出藍牙通道」。'; } else { $('diagMsg').textContent = '測試中，請看出單機…'; diagAuto().then(function (n) { $('diagMsg').textContent = '已測試 ' + n + ' 個通道。紙上印出的 #編號，就是可用的通道，請按該編號旁的「改用」。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); } }
+    else if (a === 'diagEsc' || a === 'diagTspl' || a === 'diagCpcl') { var k = a.slice(4).toLowerCase(); $('diagMsg').textContent = '送出中…'; diagSend(k).then(function () { $('diagMsg').textContent = '已送出 ' + k.toUpperCase() + ' 測試。出單機有沒有動、有沒有印出 HELLO？'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
+    else if (a === 'testPrint') { toast('列印中…'); printCanvas(testTicket()).then(function () { toast('已送出測試單'); }).catch(function (er) { toast(btMessage(er)); }); }
+    else if (a === 'ofilter') { orderFilter = v; renderOrders(); }
+    else if (a === 'pick' || a === 'unpick') {
+      var po = state.orders.find(function (x) { return x.id === id; });
+      if (po) { if (a === 'pick') { po.picked = true; po.pickedAt = timeStr(new Date()); } else { delete po.picked; delete po.pickedAt; } save(); renderOrders(); updateBadge(); }
+    }
+    else if (a === 'copyCsv') copyCsv();
+    else if (a === 'setNext') setNext();
+    else if (a === 'export') exportData();
+    else if (a === 'copyXfer') { var xb = $('xferBox'); if (xb.value) copyText(xb.value, '已複製代碼'); else toast('請先按「匯出資料」'); }
+    else if (a === 'import') importData();
+    else if (a === 'addItem') { state.menu.push({ id: uid(), name: '新品項', price: 0 }); save(); renderMenuEdit(); }
+    else if (a === 'del') arm('d' + id, function () { state.menu = state.menu.filter(function (x) { return x.id !== id; }); delete cart[id]; save(); renderMenuEdit(); });
+    else if (a === 'saveTpl') {
+      var n = $('tplName').value.trim(); if (!n) { toast('請先輸入範本名稱'); return; }
+      var snap = state.menu.map(function (x) { return { id: x.id, name: x.name, price: x.price }; });
+      var ex = state.templates.find(function (t) { return t.name === n; });
+      if (ex) ex.items = snap; else state.templates.push({ name: n, items: snap });
+      save(); $('tplName').value = ''; renderMenuEdit(); toast('已儲存範本');
+    }
+    else if (a === 'applyTpl') {
+      var t = state.templates[+b.dataset.i]; if (!t) return;
+      state.menu = t.items.map(function (x) { return { id: uid(), name: x.name, price: x.price }; }); cart = {}; save(); renderMenuEdit(); toast('已套用「' + t.name + '」');
+    }
+    else if (a === 'delTpl') { var i = +b.dataset.i; arm('t' + i, function () { state.templates.splice(i, 1); save(); renderMenuEdit(); }); }
+  });
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.id === 'widthInp') { var wv = parseInt(t.value, 10); if (wv) { state.width = wv; save(); } }
+    else if (t.id === 'offInp') { var ov = parseInt(t.value, 10); state.offset = isNaN(ov) ? 0 : ov; save(); }
+    else if (t.id === 'shopInp') { state.shop = t.value.trim() || '我的攤位'; $('shopTitle').textContent = state.shop; save(); }
+    else if (t.dataset && t.dataset.f) {
+      var it = state.menu.find(function (x) { return x.id === t.dataset.id; }); if (!it) return;
+      if (t.dataset.f === 'name') it.name = t.value; else it.price = Math.max(0, parseInt(t.value, 10) || 0);
+      save();
+    }
+  });
+  $('dateSel').addEventListener('change', function (e) { settleDate = e.target.value; renderSettle(); });
+
+  load();
+  var now = new Date();
+  updateLabel();
+  $('shopTitle').textContent = state.shop;
+  renderMenu(); renderChips(); updateBadge();
+  try { document.fonts.load('700 24px "Noto Sans TC"', '單號合計廚房謝謝光臨'); } catch (e) {}
+})();
+</script>
+
+</body>
+</html>
