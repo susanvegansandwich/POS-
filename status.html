@@ -42,6 +42,12 @@ button, input { font: inherit; color: inherit; }
 .btn { min-height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; cursor: pointer; }
 body.ready .btn { background: var(--accent-ink); color: var(--accent); border-color: transparent; }
 .field { min-height: 48px; width: 100%; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); text-align: center; font-size: 20px; }
+.now { display: grid; gap: 4px; }
+.nowrow { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.nowrow > div { min-width: 0; }
+.big { font-family: var(--font-num); font-size: 44px; font-weight: 500; line-height: 1.1; }
+.sub { color: var(--ink-soft); font-size: 13px; min-height: 1.4em; }
+body.ready .sub { color: var(--accent-ink); }
 .foot { color: var(--ink-soft); font-size: 14px; }
 .tip { color: var(--ink-soft); font-size: 13px; margin: 0; }
 .warnline { color: var(--warn); font-size: 14px; font-weight: 700; min-height: 1.4em; }
@@ -56,21 +62,29 @@ body.ready .state { animation: pulse 1.4s ease-in-out infinite; }
 <body class="wait">
 <main>
   <p class="shop" id="shop"></p>
+  <div class="card now">
+    <div class="nowrow">
+      <div><div class="label">最近叫號</div><div class="big" id="nowCalled">--</div><div class="sub">已做好，可取餐</div></div>
+      <div><div class="label">製作中</div><div class="big" id="nowCooking">--</div><div class="sub" id="nowCount"></div></div>
+    </div>
+  </div>
   <div id="pick" hidden class="card">
-    <div class="label">請輸入單據上的取餐單號</div>
+    <div class="label">輸入單據上的取餐單號，查詢您的進度</div>
     <input class="field" id="numInp" inputmode="numeric" placeholder="例如 35" autocomplete="off">
     <button class="btn" id="goBtn">查詢</button>
   </div>
-  <div id="board">
-    <div class="label">您的取餐單號</div>
-    <div class="no" id="no">#--</div>
+  <div id="me">
+    <div id="board">
+      <div class="label">您的取餐單號</div>
+      <div class="no" id="no">#--</div>
+    </div>
+    <div class="state" id="state">讀取中…</div>
+    <div class="card" id="aheadCard" hidden>
+      <div class="label">前面還有</div>
+      <div class="ahead"><span id="ahead">0</span> 單</div>
+    </div>
+    <div class="detail" id="detail"></div>
   </div>
-  <div class="state" id="state">讀取中…</div>
-  <div class="card" id="aheadCard" hidden>
-    <div class="label">前面還有</div>
-    <div class="ahead"><span id="ahead">0</span> 單</div>
-  </div>
-  <div class="detail" id="detail"></div>
   <div class="warnline" id="warn"></div>
   <button class="btn" id="soundBtn">開啟提示音並保持螢幕亮起</button>
   <div class="foot">目前製作中 <b id="cnt">-</b> 單　更新於 <span id="upd">--:--</span></div>
@@ -111,6 +125,15 @@ body.ready .state { animation: pulse 1.4s ease-in-out infinite; }
   }
   function render(data) {
     $('shop').textContent = (data && data.shop) || '';
+    var cookL = data ? list(data.cooking) : [];
+    $('nowCalled').textContent = data && data.last ? '#' + pad(data.last) : '--';
+    $('nowCooking').textContent = cookL.length ? '#' + pad(cookL[0]) : '--';
+    $('nowCount').textContent = cookL.length ? '共 ' + cookL.length + ' 單' : (data ? '目前沒有單' : '');
+    if (!(no > 0)) {
+      $('upd').textContent = data && data.t ? hm(data.t) : '--:--'; $('cnt').textContent = cookL.length;
+      $('warn').textContent = data && data.t && Date.now() - data.t > 180000 ? '攤位網路可能不穩，進度可能有延遲。' : '';
+      return;
+    }
     if (!data) { set('wait', '攤位尚未開始叫號', '請稍候，頁面會自動更新。'); return; }
     var dd = String(data.d || '').slice(5).replace('-', '');
     var cooking = list(data.cooking), ready = list(data.ready);
@@ -133,7 +156,7 @@ body.ready .state { animation: pulse 1.4s ease-in-out infinite; }
     lastState = st;
   }
   function poll() {
-    if (!board || !(no > 0)) return;
+    if (!board) return;
     fetch(DB + '/boards/' + encodeURIComponent(board) + '.json', { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(render)
@@ -154,8 +177,8 @@ body.ready .state { animation: pulse 1.4s ease-in-out infinite; }
     var n = parseInt($('numInp').value, 10); if (!(n > 0)) return;
     var u = new URL(location.href); u.searchParams.set('n', n); location.href = u.toString();
   });
-  if (!board) { set('err', '連結不完整', '請重新掃描單據上的 QR code。'); $('board').hidden = true; $('soundBtn').hidden = true; }
-  else if (!(no > 0)) { $('pick').hidden = false; $('board').hidden = true; set('wait', '查詢叫號進度', ''); $('soundBtn').hidden = true; }
+  if (!board) { set('err', '連結不完整', '請重新掃描單據上的 QR code。'); $('board').hidden = true; document.querySelector('.now').hidden = true; $('soundBtn').hidden = true; }
+  else if (!(no > 0)) { $('pick').hidden = false; $('me').hidden = true; $('soundBtn').hidden = true; poll(); setInterval(poll, 4000); document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); }); }
   else start();
 })();
 </script>
