@@ -2753,8 +2753,8 @@ var qrcode = function() {
           y += 10; return;
         }
         if (L.t === 'qr') {
-          var qq = qrcode(0, 'M'); qq.addData(L.data); qq.make();
-          var qn = qq.getModuleCount(), qk = Math.max(3, Math.floor(200 / qn)), qs = qn * qk, qx = Math.round((W - qs) / 2);
+          var qq = qrcode(0, 'L'); qq.addData(L.data); qq.make();
+          var qn = qq.getModuleCount(), qk = Math.max(3, Math.floor(140 / qn)), qs = qn * qk, qx = Math.round((W - qs) / 2);
           if (draw) { ctx.fillStyle = '#000'; for (var qr = 0; qr < qn; qr++) for (var qc = 0; qc < qn; qc++) if (qq.isDark(qr, qc)) ctx.fillRect(qx + qc * qk, y + qr * qk, qk, qk); }
           y += qs + 8; return;
         }
@@ -3141,7 +3141,8 @@ var qrcode = function() {
     var d = dateKey(new Date());
     var os = state.orders.filter(function (o) { return o.date === d && !o.void; });
     function nos(f) { return os.filter(f).map(function (o) { return o.no; }).sort(function (a, b) { return a - b; }); }
-    return { d: d, t: Date.now(), shop: state.shop, max: Math.max(state.counter[d] || 0, maxNo(d)),
+    var called = os.filter(function (o) { return o.readyTs; }).sort(function (a, b) { return b.readyTs - a.readyTs; })[0];
+    return { d: d, t: Date.now(), shop: state.shop, last: called ? called.no : 0, max: Math.max(state.counter[d] || 0, maxNo(d)),
       cooking: nos(function (o) { return !o.picked && !o.ready; }), ready: nos(function (o) { return !o.picked && o.ready; }) };
   }
   function schedulePublish() {
@@ -3249,7 +3250,7 @@ var qrcode = function() {
     p.orders.forEach(function (o) {
       var m = have[o.id];
       if (!m) { state.orders.push(o); added++; }
-      else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.ready && !m.ready) { m.ready = true; m.readyAt = o.readyAt; } if (o.void && !m.void) m.void = true; }
+      else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.ready && !m.ready) { m.ready = true; m.readyAt = o.readyAt; m.readyTs = o.readyTs; } if (o.void && !m.void) m.void = true; }
     });
     state.counter[dk] = Math.max(state.counter[dk] || 0, p.counter || 0, maxNo(dk));
     state.menu = p.menu; state.shop = p.shop || state.shop; cart = {};
@@ -3348,8 +3349,8 @@ var qrcode = function() {
         var tm = timeStr(new Date());
         if (a === 'pick') { po.picked = true; po.pickedAt = tm; }
         else if (a === 'unpick') { delete po.picked; delete po.pickedAt; }
-        else if (a === 'ready') { po.ready = true; po.readyAt = tm; }
-        else { delete po.ready; delete po.readyAt; }
+        else if (a === 'ready') { po.ready = true; po.readyAt = tm; po.readyTs = Date.now(); }
+        else { delete po.ready; delete po.readyAt; delete po.readyTs; }
         save(); renderOrders(); updateBadge();
       }
     }
