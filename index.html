@@ -298,6 +298,10 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
         <button data-act="imgMode" data-v="std" aria-pressed="false">圖片指令：標準</button>
         <button data-act="imgMode" data-v="esc" aria-pressed="false">圖片指令：相容</button>
       </div>
+      <div class="seg" id="skipSeg">
+        <button data-act="skip" data-v="1" aria-pressed="false">空白跳過：開</button>
+        <button data-act="skip" data-v="0" aria-pressed="false">空白跳過：關</button>
+      </div>
       <div class="seg three" id="slowSeg">
         <button data-act="xfer" data-v="resp" aria-pressed="false">確認式（建議）</button>
         <button data-act="xfer" data-v="fast" aria-pressed="false">一般</button>
@@ -2992,17 +2996,40 @@ var qrcode = function() {
     }
     await writeAll(new Uint8Array([0x1b, 0x32]));
   }
+  function blankRun(bl, y) { var n = 0; while (y + n < bl.length && bl[y + n] && n < 8) n++; return n; }
   async function printCanvas(canvas) {
     if (!chr) await connect();
     await writeAll(new Uint8Array([0x1b, 0x40]));
     await sleep(60);
     if (state.imgMode === 'esc') { await escImage(canvas); }
-    else for (var y0 = 0; y0 < canvas.height; y0 += 96) {
-      var bh = Math.min(96, canvas.height - y0), b = document.createElement('canvas');
-      b.width = canvas.width; b.height = bh;
-      var bx = b.getContext('2d'); bx.fillStyle = '#fff'; bx.fillRect(0, 0, b.width, bh); bx.drawImage(canvas, 0, -y0);
-      await writeAll(raster(b));
-      await sleep(state.xfer === 'resp' ? 0 : 40);
+    else {
+      var H = canvas.height, Wd = canvas.width, segs = [], blank = [];
+      if (state.skip !== false) {
+        var dd = canvas.getContext('2d').getImageData(0, 0, Wd, H).data;
+        for (var yy = 0; yy < H; yy++) {
+          var empty = true;
+          for (var xx = 0; xx < Wd; xx++) { var pp = (yy * Wd + xx) * 4; if (dd[pp] * 0.3 + dd[pp + 1] * 0.59 + dd[pp + 2] * 0.11 < 150) { empty = false; break; } }
+          blank.push(empty);
+        }
+      }
+      var ys = 0;
+      while (ys < H) {
+        var ye = ys;
+        if (blank.length && blank[ys]) { while (ye < H && blank[ye]) ye++; if (ye - ys >= 8) segs.push({ feed: true, y: ys, h: ye - ys }); else segs.push({ y: ys, h: ye - ys }); }
+        else { while (ye < H && !(blank.length && blank[ye] && blankRun(blank, ye) >= 8)) ye++; segs.push({ y: ys, h: ye - ys }); }
+        ys = ye;
+      }
+      for (var si = 0; si < segs.length; si++) {
+        var sg = segs[si];
+        if (sg.feed) { for (var rem = sg.h; rem > 0; rem -= 255) await writeAll(new Uint8Array([0x1b, 0x4a, Math.min(255, rem)])); continue; }
+        for (var y0 = sg.y; y0 < sg.y + sg.h; y0 += 96) {
+          var bh = Math.min(96, sg.y + sg.h - y0), b = document.createElement('canvas');
+          b.width = Wd; b.height = bh;
+          var bx = b.getContext('2d'); bx.fillStyle = '#fff'; bx.fillRect(0, 0, b.width, bh); bx.drawImage(canvas, 0, -y0);
+          await writeAll(raster(b));
+          await sleep(state.xfer === 'resp' ? 0 : 40);
+        }
+      }
     }
     await writeAll(new Uint8Array([0x1b, 0x64, 4]));
   }
@@ -3336,6 +3363,7 @@ var qrcode = function() {
     document.querySelectorAll('#paperSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String(curW() === PRE[x.dataset.v])); });
     document.querySelectorAll('#autoSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String(!!state.autoPrint === (x.dataset.v === '1'))); });
     document.querySelectorAll('#splitSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.split !== false) === (x.dataset.v === '1'))); });
+    document.querySelectorAll('#skipSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.skip !== false) === (x.dataset.v === '1'))); });
     document.querySelectorAll('#imgSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.imgMode || 'std') === x.dataset.v)); });
     document.querySelectorAll('#slowSeg button').forEach(function (x) { x.setAttribute('aria-pressed', String((state.xfer || 'resp') === x.dataset.v)); });
     if (document.activeElement !== $('widthInp')) $('widthInp').value = curW();
@@ -3398,6 +3426,7 @@ var qrcode = function() {
     else if (a === 'paper') { state.width = { 50: 376, 58: 384, 80: 576 }[v]; state.offset = v === '50' ? 96 : 0; save(); renderMenuEdit(); toast(v + 'mm 紙，印寬 ' + (curW() / 8) + 'mm'); }
     else if (a === 'split') { state.split = v === '1'; save(); renderMenuEdit(); toast(state.split ? '廚房單依品項分開印' : '廚房單合併一張'); }
     else if (a === 'auto') { state.autoPrint = v === '1'; save(); renderMenuEdit(); toast(state.autoPrint ? '送出後自動全部列印' : '送出後手動逐張列印'); }
+    else if (a === 'skip') { state.skip = v === '1'; save(); renderMenuEdit(); toast(state.skip ? '空白處會用走紙跳過' : '空白處照常傳送'); }
     else if (a === 'imgMode') { state.imgMode = v; save(); renderMenuEdit(); toast(v === 'esc' ? '圖片指令：相容' : '圖片指令：標準'); }
     else if (a === 'xfer') { state.xfer = v; save(); renderMenuEdit(); toast('傳輸：' + (v === 'resp' ? '確認式' : v === 'fast' ? '一般' : '慢速')); }
     else if (a === 'reconnect') { $('diagMsg').textContent = '請在清單選出單機…'; reconnectNew().then(function () { $('diagMsg').textContent = '已重新連線，請按「列出藍牙通道」。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
