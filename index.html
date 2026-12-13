@@ -298,9 +298,8 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
         <button data-act="imgMode" data-v="std" aria-pressed="false">圖片指令：標準</button>
         <button data-act="imgMode" data-v="esc" aria-pressed="false">圖片指令：相容</button>
       </div>
-      <div class="seg four" id="slowSeg">
-        <button data-act="xfer" data-v="burst" aria-pressed="false">流暢式</button>
-        <button data-act="xfer" data-v="resp" aria-pressed="false">確認式</button>
+      <div class="seg three" id="slowSeg">
+        <button data-act="xfer" data-v="resp" aria-pressed="false">確認式（建議）</button>
         <button data-act="xfer" data-v="fast" aria-pressed="false">一般</button>
         <button data-act="xfer" data-v="slow" aria-pressed="false">慢速</button>
       </div>
@@ -2660,6 +2659,7 @@ var qrcode = function() {
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) { var s = JSON.parse(raw); if (s && s.menu) state = Object.assign(state, s); }
+      if (state.xfer === 'burst') state.xfer = 'resp';
     } catch (e) {}
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
@@ -2957,16 +2957,11 @@ var qrcode = function() {
   var chunk = 100;
   async function writeAll(bytes) {
     var mode = state.xfer || 'resp', i = 0;
-    var size = mode === 'slow' ? 20 : (mode === 'resp' || mode === 'burst' ? 180 : chunk), cnt = 0;
-    if (mode === 'burst' && !(chr.properties.write && chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse && chr.writeValueWithResponse)) mode = 'resp';
+    var size = mode === 'slow' ? 20 : (mode === 'resp' ? 180 : chunk);
     while (i < bytes.length) {
       var part = bytes.slice(i, i + size);
       try {
-        if (mode === 'burst') {
-          cnt++;
-          if (cnt % 6 === 0 || i + part.length >= bytes.length) await chr.writeValueWithResponse(part);
-          else { await chr.writeValueWithoutResponse(part); await sleep(3); }
-        } else if (mode === 'resp' && chr.properties.write) {
+        if (mode === 'resp' && chr.properties.write) {
           if (chr.writeValueWithResponse) await chr.writeValueWithResponse(part); else await chr.writeValue(part);
         } else if (chr.properties.writeWithoutResponse) await chr.writeValueWithoutResponse(part);
         else await chr.writeValue(part);
@@ -3007,7 +3002,7 @@ var qrcode = function() {
       b.width = canvas.width; b.height = bh;
       var bx = b.getContext('2d'); bx.fillStyle = '#fff'; bx.fillRect(0, 0, b.width, bh); bx.drawImage(canvas, 0, -y0);
       await writeAll(raster(b));
-      await sleep(state.xfer === 'resp' || state.xfer === 'burst' ? 0 : 40);
+      await sleep(state.xfer === 'resp' ? 0 : 40);
     }
     await writeAll(new Uint8Array([0x1b, 0x64, 4]));
   }
@@ -3404,7 +3399,7 @@ var qrcode = function() {
     else if (a === 'split') { state.split = v === '1'; save(); renderMenuEdit(); toast(state.split ? '廚房單依品項分開印' : '廚房單合併一張'); }
     else if (a === 'auto') { state.autoPrint = v === '1'; save(); renderMenuEdit(); toast(state.autoPrint ? '送出後自動全部列印' : '送出後手動逐張列印'); }
     else if (a === 'imgMode') { state.imgMode = v; save(); renderMenuEdit(); toast(v === 'esc' ? '圖片指令：相容' : '圖片指令：標準'); }
-    else if (a === 'xfer') { state.xfer = v; save(); renderMenuEdit(); toast('傳輸：' + (v === 'burst' ? '流暢式' : v === 'resp' ? '確認式' : v === 'fast' ? '一般' : '慢速')); }
+    else if (a === 'xfer') { state.xfer = v; save(); renderMenuEdit(); toast('傳輸：' + (v === 'resp' ? '確認式' : v === 'fast' ? '一般' : '慢速')); }
     else if (a === 'reconnect') { $('diagMsg').textContent = '請在清單選出單機…'; reconnectNew().then(function () { $('diagMsg').textContent = '已重新連線，請按「列出藍牙通道」。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
     else if (a === 'diagScan') { $('diagMsg').textContent = '讀取中…'; diagScan().then(function () { $('diagMsg').textContent = '共 ' + diagList.length + ' 個通道。請把這個畫面截圖給我。'; }).catch(function (er) { $('diagMsg').textContent = btMessage(er); }); }
     else if (a === 'useChar') { var d = diagList[+b.dataset.i]; if (d) { chr = d.ch; state.chan = { svc: d.svc, uuid: d.uuid }; save(); diagScan().catch(function () {}); $('diagMsg').textContent = '已改用通道 ' + shortU(d.uuid) + '，請再按下面的測試。'; } }
