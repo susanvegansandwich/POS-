@@ -194,10 +194,18 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
     <h2>備註</h2>
     <input class="field" id="noteInp" placeholder="其他備註（選填）" autocomplete="off">
     <div class="chips" id="chips"></div>
+    <h2>預訂單（私訊預訂才填）</h2>
+    <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px">
+      <input class="field num" type="date" id="preDate" aria-label="預訂取餐日期">
+      <input class="field num" type="time" id="preTime" aria-label="預訂取餐時間">
+    </div>
+    <div class="chips" id="preQuick"></div>
+    <div class="empty" style="padding:0;text-align:left">選好品項、填取餐日期後，按下方「存為預訂」。預訂單不佔號碼，要做的時候到「訂單」頁按「開始製作」。</div>
   </section>
 
   <!-- 訂單 -->
   <section class="page" id="p-orders">
+    <div id="preWrap" hidden><h2 id="preHd">預訂單</h2><div id="preList"></div></div>
     <h2>今日訂單</h2>
     <div class="seg four" id="orderSeg" style="margin-bottom:10px">
       <button data-act="ofilter" data-v="cooking" aria-pressed="true">製作中</button>
@@ -311,6 +319,7 @@ textarea.field { padding: 10px 14px; min-height: 96px; font-family: var(--font-n
 <div class="bar" id="bar"><button class="pstat" id="pstat" data-act="retryPrint" hidden></button><div class="in">
   <div class="sum"><small id="cartCount">尚未點餐</small><b id="cartTotal">$0</b></div>
   <button class="btn ghost small" data-act="clearCart" id="clearBtn">清空</button>
+  <button class="btn ghost small" id="preBtn" data-act="savePre" disabled>存為預訂</button>
   <button class="btn" id="submitBtn" data-act="submit" disabled>送出</button>
 </div></div>
 
@@ -2693,13 +2702,67 @@ var qrcode = function() {
     items.forEach(function (i) { n += i.qty; total += i.qty * i.price; });
     $('cartCount').textContent = n ? n + ' 份' : '尚未點餐';
     $('cartTotal').textContent = money(total);
-    $('submitBtn').disabled = !n;
+    $('submitBtn').disabled = !n; $('preBtn').disabled = !n;
     $('clearBtn').style.visibility = n ? 'visible' : 'hidden';
     $('bar').style.display = (tab === 'order') ? '' : 'none';
   }
   function renderChips() {
     $('chips').innerHTML = NOTE_CHIPS.map(function (c) {
       return '<button class="chip" data-act="chip" data-v="' + c + '" aria-pressed="' + !!chipsOn[c] + '">' + c + '</button>';
+    }).join('');
+  }
+  function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return dateKey(d); }
+  function dayLabel(dk) {
+    var t = dateKey(new Date());
+    if (dk === t) return '今天'; if (dk === addDays(1)) return '明天'; if (dk === addDays(2)) return '後天';
+    return dk < t ? dk.slice(5) + '（已過期）' : dk.slice(5).replace('-', '/');
+  }
+  function renderPreQuick() {
+    var el = $('preQuick'); if (!el) return;
+    el.innerHTML = [['今天', 0], ['明天', 1], ['後天', 2]].map(function (x) {
+      return '<button class="chip" data-act="preDay" data-v="' + x[1] + '" aria-pressed="' + ($('preDate').value === addDays(x[1])) + '">' + x[0] + '</button>';
+    }).join('');
+  }
+  function savePre() {
+    var items = cartItems(); if (!items.length) return;
+    var d = $('preDate').value; if (!d) { toast('請先選預訂取餐日期'); $('preDate').focus(); return; }
+    var notes = Object.keys(chipsOn).filter(function (k) { return chipsOn[k]; });
+    var free = $('noteInp').value.trim(); if (free) notes.push(free);
+    var total = items.reduce(function (s, i) { return s + i.qty * i.price; }, 0);
+    state.pre = state.pre || [];
+    state.pre.push({ id: uid(), date: d, time: $('preTime').value || '', name: $('tableInp').value.trim(), note: notes.join('、'), items: items, total: total });
+    save();
+    cart = {}; chipsOn = {}; $('noteInp').value = ''; $('tableInp').value = ''; $('preDate').value = ''; $('preTime').value = '';
+    renderMenu(); renderChips(); renderPreQuick(); updateBadge();
+    window.scrollTo(0, 0);
+    toast('已存為預訂（' + dayLabel(d) + '），到「訂單」頁查看');
+  }
+  function startPre(id) {
+    state.pre = state.pre || [];
+    var pr = state.pre.find(function (x) { return x.id === id; }); if (!pr) return;
+    var now = new Date(), dk = dateKey(now);
+    state.counter[dk] = (state.counter[dk] || 0) + 1;
+    var notes = ['預訂' + (pr.time ? ' ' + pr.time : '')]; if (pr.note) notes.push(pr.note);
+    var order = { id: uid(), no: state.counter[dk], date: dk, time: timeStr(now), type: '',
+      table: pr.name, note: notes.join('、'), items: pr.items, total: pr.total, void: false };
+    state.orders.push(order);
+    state.pre = state.pre.filter(function (x) { return x.id !== id; });
+    save(); updateBadge(); updateLabel(); renderOrders();
+    if (state.autoPrint) enqueuePrint(order); else openTickets(order, true);
+  }
+  function renderPre() {
+    state.pre = state.pre || [];
+    var list = state.pre.slice().sort(function (a, b) { return (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')); });
+    $('preWrap').hidden = !list.length;
+    $('preHd').textContent = '預訂單 ' + list.length;
+    $('preList').innerHTML = list.map(function (o) {
+      var today = o.date === dateKey(new Date());
+      return '<div class="order' + (today ? '' : ' done') + '"><div class="hd"><span class="no" style="font-size:20px">' + esc(dayLabel(o.date)) + (o.time ? ' ' + esc(o.time) : '') +
+        (o.name ? '<span class="tag">' + esc(o.name) + '</span>' : '') + '</span><span class="num">' + money(o.total) + '</span></div>' +
+        '<ul>' + o.items.map(function (i) { return '<li>' + esc(i.name) + ' × ' + i.qty + '</li>'; }).join('') + '</ul>' +
+        (o.note ? '<div class="meta">備註：' + esc(o.note) + '</div>' : '') +
+        '<div class="acts"><button class="btn small" data-act="startPre" data-id="' + o.id + '">開始製作（取號並印單）</button>' +
+        '<button class="btn ghost small' + (armed === 'p' + o.id ? ' warn' : '') + '" data-act="delPre" data-id="' + o.id + '">' + (armed === 'p' + o.id ? '確定刪除' : '刪除') + '</button></div></div>';
     }).join('');
   }
   function submitOrder() {
@@ -3083,10 +3146,12 @@ var qrcode = function() {
   function pendingCount() { var t = dateKey(new Date()); return state.orders.filter(function (o) { return o.date === t && !o.void && !o.picked; }).length; }
   function updateBadge() {
     var n = pendingCount(), el = document.querySelector('nav.tabs button[data-v="orders"]');
-    if (el) el.textContent = n ? '訂單 (' + n + ')' : '訂單';
+    var pt = (state.pre || []).filter(function (x) { return x.date <= dateKey(new Date()); }).length;
+    if (el) el.textContent = (n ? '訂單 (' + n + ')' : '訂單') + (pt ? ' 預' + pt : '');
     schedulePublish();
   }
   function renderOrders() {
+    renderPre();
     var today = dateKey(new Date());
     var all = state.orders.filter(function (o) { return o.date === today; });
     var live = all.filter(function (o) { return !o.void; });
@@ -3232,7 +3297,7 @@ var qrcode = function() {
   function exportData() {
     var dk = dateKey(new Date());
     var payload = { v: 1, date: dk, shop: state.shop, menu: state.menu, counter: Math.max(state.counter[dk] || 0, maxNo(dk)),
-      orders: state.orders.filter(function (o) { return o.date === dk; }) };
+      orders: state.orders.filter(function (o) { return o.date === dk; }), pre: state.pre || [] };
     $('xferBox').value = 'POS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
     toast('已產生代碼，請按「複製代碼」');
   }
@@ -3252,6 +3317,9 @@ var qrcode = function() {
       if (!m) { state.orders.push(o); added++; }
       else { if (o.picked && !m.picked) { m.picked = true; m.pickedAt = o.pickedAt; } if (o.ready && !m.ready) { m.ready = true; m.readyAt = o.readyAt; m.readyTs = o.readyTs; } if (o.void && !m.void) m.void = true; }
     });
+    state.pre = state.pre || [];
+    var haveP = {}; state.pre.forEach(function (x) { haveP[x.id] = 1; });
+    (p.pre || []).forEach(function (x) { if (!haveP[x.id]) state.pre.push(x); });
     state.counter[dk] = Math.max(state.counter[dk] || 0, p.counter || 0, maxNo(dk));
     state.menu = p.menu; state.shop = p.shop || state.shop; cart = {};
     save(); $('xferBox').value = ''; $('shopTitle').textContent = state.shop;
@@ -3307,6 +3375,10 @@ var qrcode = function() {
     else if (a === 'clearCart') { cart = {}; renderMenu(); }
     else if (a === 'chip') { chipsOn[v] = !chipsOn[v]; b.setAttribute('aria-pressed', !!chipsOn[v]); }
     else if (a === 'submit') submitOrder();
+    else if (a === 'savePre') savePre();
+    else if (a === 'preDay') { $('preDate').value = addDays(+v); renderPreQuick(); }
+    else if (a === 'startPre') startPre(id);
+    else if (a === 'delPre') arm('p' + id, function () { state.pre = (state.pre || []).filter(function (x) { return x.id !== id; }); save(); renderPre(); updateBadge(); toast('已刪除預訂'); });
     else if (a === 'retryPrint') retryPrint();
     else if (a === 'closeModal') $('modal').classList.remove('open');
     else if (a === 'reprint') reprint(v);
@@ -3391,7 +3463,8 @@ var qrcode = function() {
   var now = new Date();
   updateLabel();
   $('shopTitle').textContent = state.shop;
-  renderMenu(); renderChips(); updateBadge();
+  renderMenu(); renderChips(); renderPreQuick(); updateBadge();
+  $('preDate').addEventListener('change', renderPreQuick);
   if (loggedIn()) cloudTag('', '雲端叫號：連線中…');
   try { document.fonts.load('700 24px "Noto Sans TC"', '單號合計廚房謝謝光臨'); } catch (e) {}
 })();
